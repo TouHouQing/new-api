@@ -124,7 +124,8 @@ describe("validateAiCommandBatch（批级 dry-run 预检）", () => {
 
 describe("buildAiEditingSystemPrompt（提示词契约）", () => {
     const prompt = buildAiEditingSystemPrompt("时间线：空");
-    expect(prompt).toContain("THQ Video");
+    expect(prompt).toContain("视频剪辑工作台");
+    expect(prompt).not.toContain("THQ Video");
     expect(prompt).not.toContain("影策");
     test("包含时间线摘要、全部 op 契约与输出格式说明", () => {
         expect(prompt).toContain("时间线：空");

@@ -11,6 +11,7 @@ import { resourceIdFromStorageKey, uploadResourceFile } from "@/services/api/res
 import { createCanvasCutConversion, type CanvasCutConversionState } from "@/services/canvas-cut-conversion";
 import type { ProjectCutView } from "@/services/api/project-cuts";
 import type { Asset } from "@/stores/use-asset-store";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 type Form = { canvasId: string; title: string; mappings: Record<string, string>; texts: Record<string, string>; names: Record<string, string> };
 const emptyForm = (): Form => ({ canvasId: "", title: "", mappings: {}, texts: {}, names: {} });
@@ -22,6 +23,7 @@ function assetResource(asset?: Asset) {
 }
 
 export function EditorCanvasCutImport({ onBusyChange, onDirtyChange, onConverted }: { onBusyChange: (busy: boolean) => void; onDirtyChange: (dirty: boolean) => void; onConverted: (cut: ProjectCutView) => Promise<void> }) {
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const host = useEditorHostContext(),
         scope = getActiveUserScope();
     const conversion = useMemo(() => createCanvasCutConversion(host.projectId, localForageStorageForScope(scope)), [host.projectId, scope]);
@@ -225,7 +227,7 @@ export function EditorCanvasCutImport({ onBusyChange, onDirtyChange, onConverted
             <summary className="cursor-pointer py-2 font-medium">导入原画布剪辑</summary>
             {expanded && (
                 <section aria-label="原画布剪辑转换" className="flex flex-col gap-3 py-2">
-                    <p className="text-xs text-muted-foreground">把画布中已有的剪辑另存为影策版本，再从版本详情预览载入。原画布和当前工作剪辑均保留。</p>
+                    <p className="text-xs text-muted-foreground">把画布中已有的剪辑另存为{brandName}版本，再从版本详情预览载入。原画布和当前工作剪辑均保留。</p>
                     {state?.state === "complete" ? (
                         <>
                             <p role="status">“{state.cut.cut.title}”已转换为独立剪辑版本。</p>

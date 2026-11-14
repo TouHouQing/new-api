@@ -143,7 +143,7 @@ function WelcomeExperience({ look, brandName, onLookChange }: { look: WelcomeLoo
             </aside>
 
             <main>
-                <section ref={storyRef} id="story" className="welcome-story" aria-label={t("account.welcome.storyLabel")}>
+                <section ref={storyRef} id="story" className="welcome-story" aria-label={t("account.welcome.storyLabel", { brand: brandName })}>
                     <div className={`welcome-stage chapter-${chapter}${staticScene ? " is-static" : ""}`}>
                         <div className={`welcome-poster${ready && !staticScene ? " is-ready" : ""}`} aria-hidden="true">
                             <img src={look.frames[staticScene ? chapter * 2 : 0]} alt="" fetchPriority="high" />
@@ -159,7 +159,7 @@ function WelcomeExperience({ look, brandName, onLookChange }: { look: WelcomeLoo
                         {chapters.map((item, index) => (
                             <section key={item.id} className={`welcome-chapter ${index === 0 ? "welcome-opening" : ""} ${index === chapter ? "is-active" : ""}`} aria-hidden={index !== chapter}>
                                 {index === 0 ? (
-                                    <h1>{item.title}</h1>
+                                    <h1>{brandName}</h1>
                                 ) : (
                                     <h2>
                                         {t(item.title)

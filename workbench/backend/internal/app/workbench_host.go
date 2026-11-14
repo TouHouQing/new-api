@@ -24,6 +24,18 @@ type WorkbenchHost interface {
 	Billing(context.Context, string, string, int) (WorkbenchHostBilling, error)
 }
 
+// WorkbenchBrandingHost optionally exposes the embedding application's live
+// brand settings. The Workbench uses those values for its public appearance
+// when embedded, while standalone deployments retain their own settings.
+type WorkbenchBrandingHost interface {
+	Branding(context.Context) (WorkbenchHostBranding, error)
+}
+
+type WorkbenchHostBranding struct {
+	SystemName string
+	Logo       string
+}
+
 type WorkbenchHostUser struct {
 	ID, DisplayName string
 	Admin           bool

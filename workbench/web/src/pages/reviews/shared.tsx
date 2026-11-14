@@ -7,12 +7,14 @@ import { ReviewPlayer, reviewTime } from "@/components/reviews/review-player";
 import { openPublicReview, listPublicReviewComments, addPublicReviewComment, readPublicReviewCommentResult, reviewMediaUrl, reviewStatusLabel, type PublicReview, type GuestReviewCommentRequest } from "@/services/api/project-reviews";
 import { ApiError } from "@/services/api/request";
 import { reviewCaptureSeconds } from "@/lib/review-time";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 export default function SharedReviewPage() {
     const { shareId = "" } = useParams();
     return <SharedReview key={shareId} shareId={shareId} />;
 }
 function SharedReview({ shareId }: { shareId: string }) {
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const [view, setView] = useState<PublicReview>(),
         [error, setError] = useState(""),
         [loading, setLoading] = useState(true),
@@ -136,7 +138,7 @@ function SharedReview({ shareId }: { shareId: string }) {
         <main className="thin-scrollbar h-dvh overflow-y-auto bg-background text-foreground">
             <div className="mx-auto max-w-5xl space-y-5 px-4 py-8 sm:px-8">
                 <header>
-                    <p className="text-sm text-muted-foreground">影策 · 固定版本审片</p>
+                    <p className="text-sm text-muted-foreground">{brandName} · 固定版本审片</p>
                     <h1 className="mt-2 break-words text-2xl font-semibold">{view?.title || "打开审片"}</h1>
                     {view && (
                         <p className="mt-2 text-sm text-muted-foreground">

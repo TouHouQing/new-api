@@ -15,7 +15,8 @@ test("首页创造规划请求使用自动工具选择", async () => {
 });
 
 test("首页创造提示词只声明实际注册的规划工具", () => {
-    expect(CREATIVE_AGENT_SYSTEM_PROMPT).toContain("THQ Video");
+    expect(CREATIVE_AGENT_SYSTEM_PROMPT).toContain("当前平台");
+    expect(CREATIVE_AGENT_SYSTEM_PROMPT).not.toContain("THQ Video");
     expect(CREATIVE_AGENT_SYSTEM_PROMPT).not.toContain("影策");
     expect(CREATIVE_AGENT_TOOLS.map((tool) => tool.function.name)).toEqual(["creative_respond"]);
     expect(CREATIVE_AGENT_SYSTEM_PROMPT).toContain("唯一可调用的函数工具是 creative_respond");

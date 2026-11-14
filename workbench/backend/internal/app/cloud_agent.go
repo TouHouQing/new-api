@@ -563,7 +563,11 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	if err != nil {
 		return nil, err
 	}
-	system, policy, err := compileCloudAgentPolicies(req, appearance.Canvas.AgentName, &skillPool.Catalog, "", profile, creativeAnchor)
+	agentName := appearance.Canvas.AgentName
+	if branding, ok := s.hostBranding(); ok {
+		agentName = effectiveCanvasAgentName(agentName, branding.SystemName)
+	}
+	system, policy, err := compileCloudAgentPolicies(req, agentName, &skillPool.Catalog, "", profile, creativeAnchor)
 	if err != nil {
 		return nil, err
 	}

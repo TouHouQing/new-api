@@ -48,6 +48,18 @@ type newAPIWorkbenchHost struct{}
 
 func (newAPIWorkbenchHost) PublicBaseURL() string { return system_setting.ServerAddress }
 
+func (newAPIWorkbenchHost) Branding(context.Context) (integration.Branding, error) {
+	name := strings.TrimSpace(common.SystemName)
+	if name == "" {
+		name = "New API"
+	}
+	logo := strings.TrimSpace(common.Logo)
+	if logo == "" {
+		logo = "/logo.png"
+	}
+	return integration.Branding{SystemName: name, Logo: logo}, nil
+}
+
 func InitializeWorkbench() error {
 	if os.Getenv("WORKBENCH_ENABLED") == "false" {
 		return nil
@@ -211,7 +223,11 @@ func SetWorkbenchRouter(engine *gin.Engine, assets WebAssets) {
 	engine.GET("/workbench", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/workbench/") })
 	engine.GET("/workbench/*path", func(c *gin.Context) {
 		if workbenchRuntime == nil {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 503, "msg": "THQ Video 工作台暂不可用，请联系管理员"})
+			systemName := strings.TrimSpace(common.SystemName)
+			if systemName == "" {
+				systemName = "New API"
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 503, "msg": systemName + " 工作台暂不可用，请联系管理员"})
 			return
 		}
 		path := strings.TrimPrefix(c.Param("path"), "/")

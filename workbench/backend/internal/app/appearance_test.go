@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"math"
 	"mime/multipart"
@@ -21,6 +22,16 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+type appearanceBrandingHost struct {
+	testWorkbenchHost
+	branding WorkbenchHostBranding
+	err      error
+}
+
+func (h *appearanceBrandingHost) Branding(context.Context) (WorkbenchHostBranding, error) {
+	return h.branding, h.err
+}
 
 func TestAppearanceDefaultsPreserveBuiltInBrand(t *testing.T) {
 	svc, _, _, _ := newAppearanceTestService(t)
@@ -47,6 +58,73 @@ func TestAppearanceDefaultsPreserveBuiltInBrand(t *testing.T) {
 	}
 	if len(adminAppearance.SkinThemes) != 4 || !adminAppearance.SkinThemes[0].Locked {
 		t.Fatalf("AdminAppearance() skin library = %#v", adminAppearance.SkinThemes)
+	}
+}
+
+func TestAppearanceUsesHostSystemNameAndLogo(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		agentName string
+		wantAgent string
+	}{
+		{name: "default Agent follows host brand", wantAgent: "Host Studio"},
+		{name: "custom Agent is preserved", agentName: "小影", wantAgent: "小影"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _, _, admin := newAppearanceTestService(t)
+			host := &appearanceBrandingHost{
+				testWorkbenchHost: testWorkbenchHost{actor: WorkbenchHostUser{ID: "42"}},
+				branding: WorkbenchHostBranding{
+					SystemName: "Host Studio",
+					Logo:       "/host-logo.png",
+				},
+			}
+			if err := svc.ConfigureWorkbenchHost(host); err != nil {
+				t.Fatal(err)
+			}
+			if tt.agentName != "" {
+				current, err := svc.AdminAppearance(admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				setting := current.AppearanceSetting
+				setting.BrandName = "Workbench Local"
+				setting.Canvas.AgentName = tt.agentName
+				if _, err := svc.UpdateAppearance(admin, setting); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appearance, err := svc.Appearance()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if appearance.BrandName != "Host Studio" || appearance.SEOTitle != "Host Studio" || !strings.Contains(appearance.FooterCopyright, "Host Studio") || appearance.LogoURL != "/host-logo.png" || appearance.DarkLogoURL != "/host-logo.png" || !appearance.LogoConfigured || !appearance.DarkLogoConfigured || appearance.LogoFrameEnabled || appearance.Canvas.AgentName != tt.wantAgent {
+				t.Fatalf("host-branded appearance = %#v", appearance)
+			}
+			adminAppearance, err := svc.AdminAppearance(admin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if adminAppearance.Public.BrandName != "Host Studio" || adminAppearance.Public.LogoURL != "/host-logo.png" || adminAppearance.Public.Canvas.AgentName != tt.wantAgent {
+				t.Fatalf("host-branded admin public appearance = %#v", adminAppearance.Public)
+			}
+		})
+	}
+}
+
+func TestEffectiveCanvasAgentNameUsesHostBrandOnlyForDefaultIdentity(t *testing.T) {
+	for _, tt := range []struct {
+		agent, brand, want string
+	}{
+		{agent: "", brand: "Host Studio", want: "Host Studio"},
+		{agent: defaultAppearanceBrandName, brand: "Host Studio", want: "Host Studio"},
+		{agent: "影策", brand: "Host Studio", want: "Host Studio"},
+		{agent: "小影", brand: "Host Studio", want: "小影"},
+		{agent: defaultAppearanceBrandName, brand: "", want: defaultAppearanceBrandName},
+	} {
+		if got := effectiveCanvasAgentName(tt.agent, tt.brand); got != tt.want {
+			t.Errorf("effectiveCanvasAgentName(%q, %q) = %q, want %q", tt.agent, tt.brand, got, tt.want)
+		}
 	}
 }
 

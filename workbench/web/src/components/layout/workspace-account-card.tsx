@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { currentLocale } from "@/i18n";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing, UserGroupBadge } from "./user-group-badge";
@@ -18,6 +19,7 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
     const { availableMicrocredits, refreshing, refresh } = useWalletBalance(user?.id, creditsEnabled);
     const { handleLogout, loggingOut } = useWorkspaceLogout();
     const { t } = useTranslation();
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     if (!user) return null;
     return (
         <section className="workspace-account-card" aria-label={t("shell.account.region")}>
@@ -101,7 +103,7 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
                     </a>
                     <p>Frontend design and development by New API contributors.</p>
                     <a href="https://github.com/ddcat-ai/open-ai-canvas" target="_blank" rel="noopener noreferrer" className="underline">
-                        影策 · 开源与致谢
+                        {brandName} · 开源与致谢
                     </a>
                 </footer>
             ) : null}

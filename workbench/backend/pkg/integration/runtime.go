@@ -24,6 +24,7 @@ type Model = app.WorkbenchHostModel
 type Group = app.WorkbenchHostGroup
 type Relay = app.WorkbenchRelay
 type Billing = app.WorkbenchHostBilling
+type Branding = app.WorkbenchHostBranding
 
 var ErrWorkbenchBillingReceiptNotFound = app.ErrWorkbenchBillingReceiptNotFound
 

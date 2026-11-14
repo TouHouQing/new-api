@@ -29,6 +29,24 @@ import (
 	"yingce/backend/pkg/integration"
 )
 
+func TestWorkbenchHostBrandingUsesNewAPISystemSettings(t *testing.T) {
+	previousName, previousLogo := common.SystemName, common.Logo
+	t.Cleanup(func() {
+		common.SystemName, common.Logo = previousName, previousLogo
+	})
+	common.SystemName = "Host Studio"
+	common.Logo = "/host-logo.png"
+	branding, err := (newAPIWorkbenchHost{}).Branding(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, integration.Branding{SystemName: "Host Studio", Logo: "/host-logo.png"}, branding)
+
+	common.Logo = ""
+	common.SystemName = ""
+	branding, err = (newAPIWorkbenchHost{}).Branding(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, integration.Branding{SystemName: "New API", Logo: "/logo.png"}, branding)
+}
+
 func TestWorkbenchInspirationCatalogUsesBundledFilesAndRejectsOtherPaths(t *testing.T) {
 	assets := fstest.MapFS{"web/dist/workbench/inspirations/youmind.json": {Data: []byte(`{"entries":[{"id":"example"}]}`)}}
 	engine := gin.New()

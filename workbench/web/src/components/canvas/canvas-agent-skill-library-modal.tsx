@@ -7,6 +7,7 @@ import { currentLocale } from "@/i18n";
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { Skill, SkillCategory, SkillLibraryCategory } from "@/services/api/skills";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { curationIcon, matchesCuration, effectiveCurationRoot, type useSkillCuration } from "@/components/skills/skill-curation-browser";
 import { AGENT_PINNED_SKILL_LIMIT } from "./canvas-cloud-agent-settings";
 
@@ -332,13 +333,14 @@ function SkillLibraryCard({
     onInstall: () => Promise<void>;
 }) {
     const { t } = useTranslation();
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const [installing, setInstalling] = useState(false);
     const [coverFailed, setCoverFailed] = useState(false);
     const cover = skill.showcaseMedia?.find((item) => item.type === "image" && item.showcaseUrl) || skill.showcaseMedia?.find((item) => item.showcaseUrl);
     const coverUrl = cover?.showcaseUrl;
     const hasCover = Boolean(coverUrl && !coverFailed);
     const categoryLabel = rootLabel || categories.find((item) => item.value === skill.tag)?.label || t("canvasA.skillLibrary.other");
-    const author = skill.effectiveUser?.name || t("canvasA.skillLibrary.defaultAuthor");
+    const author = skill.effectiveUser?.name || t("canvasA.skillLibrary.defaultAuthor", { brand: brandName });
     const addedCount = formatSkillCount(skill.addedCount || 0);
 
     useEffect(() => setCoverFailed(false), [coverUrl]);

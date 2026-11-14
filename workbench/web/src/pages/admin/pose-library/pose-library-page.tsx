@@ -31,6 +31,7 @@ import { AdminSearchInput } from "../components/admin-search-input";
 import { AdminDataTable, AdminRowActions, AdminStatTile, AdminStatusBadge, AdminTableEmpty, PaginationBar } from "../components/admin-ui";
 import { AdminModal } from "../ui/overlays";
 import { AdminCheckbox, AdminSwitch, Callout } from "../ui/controls";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 const SYNC_BATCH = 12;
 const statusLabels: Record<AdminPoseLibraryItem["status"], { label: string; tone: "success" | "warning" | "error" }> = {
@@ -418,6 +419,7 @@ export default function PoseLibraryAdminPage() {
 }
 
 function PoseLibraryImportModal({ open, onClose, onImported }: { open: boolean; onClose: () => void; onImported: () => void }) {
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const { message } = App.useApp();
     const inputRef = useRef<HTMLInputElement>(null);
     const [file, setFile] = useState<File | null>(null);
@@ -503,7 +505,7 @@ function PoseLibraryImportModal({ open, onClose, onImported }: { open: boolean; 
                         <li>在下面选择这个文件，勾选要导入的体系。成人向体系默认不勾选。</li>
                         <li>导入后回到列表点「同步图片」，服务器把图片下载到本站数据目录。</li>
                     </ol>
-                    <p className="mt-2">也支持影策通用姿势包（format: yingce-pose-library），格式见文档「姿势库」。</p>
+                    <p className="mt-2">也支持{brandName}通用姿势包（format: yingce-pose-library），格式见文档「姿势库」。</p>
                 </Callout>
 
                 <div>

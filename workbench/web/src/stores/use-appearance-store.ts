@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { isNewAPIWorkbench } from "@/lib/workbench-host";
-import thqVideoLogo from "@/assets/thq-video.svg";
 import { DEFAULT_CANVAS_APPEARANCE } from "@/lib/canvas/agent-appearance";
 import { DEFAULT_UPDATE_ANNOUNCEMENT, normalizeUpdateAnnouncement } from "@/lib/update-announcement";
 
@@ -9,31 +8,35 @@ import { composeDocumentTitle } from "@/lib/document-title";
 import { applySkinTheme, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition } from "@/lib/skin-themes";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
 
+const builtinBrandName = isNewAPIWorkbench ? "New API" : "THQ Video";
+const builtinLogoURL = isNewAPIWorkbench ? "/logo.png" : "/logo.svg";
+const builtinCanvasAppearance = isNewAPIWorkbench ? { ...DEFAULT_CANVAS_APPEARANCE, agentName: builtinBrandName } : DEFAULT_CANVAS_APPEARANCE;
+
 export const DEFAULT_PUBLIC_APPEARANCE: PublicAppearance = {
     updates: DEFAULT_UPDATE_ANNOUNCEMENT,
-    canvas: DEFAULT_CANVAS_APPEARANCE,
+    canvas: builtinCanvasAppearance,
     schemaVersion: 10,
-    brandName: "THQ Video",
+    brandName: builtinBrandName,
     brandSlug: "open-ai-canvas",
     authHeroTitle: "让一个故事，\n从文字走向银幕。",
     authHeroDescription: "",
-    logoUrl: isNewAPIWorkbench ? thqVideoLogo : "/logo.svg",
-    darkLogoUrl: isNewAPIWorkbench ? thqVideoLogo : "/logo.svg",
-    logoFrameEnabled: true,
+    logoUrl: builtinLogoURL,
+    darkLogoUrl: builtinLogoURL,
+    logoFrameEnabled: !isNewAPIWorkbench,
     authVideoUrl: "https://boss-shjd.biliapi.net/updream/aniforge/video/video_bbcb00bd-650d-4249-9346-5cd21fd2484c_m1hc-u0-1pu13x-3v1s.mp4",
     authVideoPosterUrl: "https://i0.hdslb.com/bfs/aitool/aniforge/image/02933f26-5f1b-49ff-a811-b7f95ee5e5b8_m1hc-u0-sau.jpg",
     authVideoAutoplay: true,
     skinId: "classic",
     activeSkin: DEFAULT_CLASSIC_SKIN,
-    seoTitle: "THQ Video",
-    seoDescription: "THQ Video，面向 AI 影视与短剧创作的工作台。",
+    seoTitle: builtinBrandName,
+    seoDescription: `${builtinBrandName}，面向 AI 影视与短剧创作的工作台。`,
     seoKeywords: "",
-    footerCopyright: `© ${new Date().getFullYear()} THQ Video. All rights reserved.`,
+    footerCopyright: `© ${new Date().getFullYear()} ${builtinBrandName}. All rights reserved.`,
     icpFilingEnabled: false,
     icpFilingNumber: "",
     redeemPurchaseUrl: "",
-    logoConfigured: false,
-    darkLogoConfigured: false,
+    logoConfigured: isNewAPIWorkbench,
+    darkLogoConfigured: isNewAPIWorkbench,
     authVideoConfigured: false,
     authVideoPosterConfigured: false,
     configured: false,
@@ -65,18 +68,6 @@ useDocumentTitleStore.subscribe(() => {
 });
 
 export function normalizePublicAppearance(value?: Partial<PublicAppearance> | null): PublicAppearance {
-    if (isNewAPIWorkbench)
-        value = {
-            ...value,
-            brandName: "THQ Video",
-            seoTitle: "THQ Video",
-            seoDescription: "THQ Video，AI 视频创作工作台。",
-            logoUrl: thqVideoLogo,
-            darkLogoUrl: thqVideoLogo,
-            logoConfigured: true,
-            darkLogoConfigured: true,
-            footerCopyright: `© ${new Date().getFullYear()} THQ Video. All rights reserved.`,
-        };
     const brandName = String(value?.brandName || "").trim();
     const brandSlug = normalizeBrandSlug(value?.brandSlug);
     const authHeroTitle = normalizeAppearanceCopy(value?.authHeroTitle, DEFAULT_PUBLIC_APPEARANCE.authHeroTitle);
@@ -85,6 +76,8 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
     const logoUrl = safeAppearanceURL(value?.logoUrl, DEFAULT_PUBLIC_APPEARANCE.logoUrl);
     const darkLogoUrl = safeAppearanceURL(value?.darkLogoUrl, logoUrl);
     const resolvedBrandName = brandName || DEFAULT_PUBLIC_APPEARANCE.brandName;
+    const requestedAgentName = String(value?.canvas?.agentName || "").trim();
+    const resolvedAgentName = !requestedAgentName || requestedAgentName === "影策" || requestedAgentName === builtinCanvasAppearance.agentName ? resolvedBrandName : requestedAgentName;
     const seoTitle = normalizeAppearanceCopy(value?.seoTitle, resolvedBrandName);
     const seoDescription = normalizeAppearanceCopy(value?.seoDescription, `${resolvedBrandName}，面向 AI 影视与短剧创作的工作台。`, true);
     const seoKeywords = normalizeAppearanceCopy(value?.seoKeywords, "", true);
@@ -97,9 +90,9 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
         schemaVersion: 10,
         updates: normalizeUpdateAnnouncement(value?.updates),
         canvas: {
-            ...DEFAULT_CANVAS_APPEARANCE,
+            ...builtinCanvasAppearance,
             ...value?.canvas,
-            agentName: String(value?.canvas?.agentName || "").trim() === "影策" ? DEFAULT_CANVAS_APPEARANCE.agentName : value?.canvas?.agentName || DEFAULT_CANVAS_APPEARANCE.agentName,
+            agentName: resolvedAgentName,
         },
         brandName: resolvedBrandName,
         brandSlug,
@@ -196,7 +189,8 @@ export function appearanceLogoURL(appearance: PublicAppearance, theme: "light" |
 }
 
 export function brandStudioLabel(appearance: PublicAppearance) {
-    if (appearance.brandName === DEFAULT_PUBLIC_APPEARANCE.brandName && appearance.brandSlug === DEFAULT_PUBLIC_APPEARANCE.brandSlug) return "YINGCE STUDIO";
+    const brandName = appearance.brandName.trim();
+    if (brandName) return brandName.toLocaleUpperCase();
     return appearance.brandSlug.replace(/-+/g, " ").toLocaleUpperCase();
 }
 

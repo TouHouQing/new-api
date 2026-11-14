@@ -8,6 +8,18 @@ test("default and saved legacy Agent names use THQ Video", () => {
     expect(normalizePublicAppearance({ canvas: { ...DEFAULT_CANVAS_APPEARANCE, agentName: "影策" } }).canvas?.agentName).toBe("THQ Video");
 });
 
+test("host system branding replaces the default Agent name and remains authoritative", () => {
+    const appearance = normalizePublicAppearance({
+        brandName: "Host Studio",
+        logoConfigured: true,
+        logoUrl: "/host-logo.png",
+        canvas: { ...DEFAULT_CANVAS_APPEARANCE, agentName: "THQ Video" },
+    });
+    expect(appearance.brandName).toBe("Host Studio");
+    expect(appearance.logoUrl).toBe("/host-logo.png");
+    expect(appearance.canvas?.agentName).toBe("Host Studio");
+});
+
 test("appearance refresh synchronizes a changed Agent name", async () => {
     const saved = normalizePublicAppearance({ canvas: { ...DEFAULT_CANVAS_APPEARANCE, agentName: "星河助手" } });
     await refreshPublicAppearance(async () => saved);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { appearanceLogoURL, normalizePublicAppearance } from "../src/stores/use-appearance-store";
+import { appearanceLogoURL, brandStudioLabel, normalizePublicAppearance } from "../src/stores/use-appearance-store";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 test("initial HTML stays brand neutral until the public appearance is resolved", async () => {
@@ -31,6 +31,15 @@ test("a custom login video never falls back to the built-in poster", () => {
     expect(appearance.authHeroDescription).toBe("从同一个创作空间持续推进。");
     expect(appearance.authVideoPosterUrl).toBe("");
     expect(appearance.authVideoAutoplay).toBe(true);
+});
+
+test("the auth studio label follows the resolved brand name", () => {
+    const appearance = normalizePublicAppearance({
+        brandName: "Host Studio",
+        brandSlug: "open-ai-canvas",
+    });
+
+    expect(brandStudioLabel(appearance)).toBe("HOST STUDIO");
 });
 
 test("login video autoplay defaults on and can be disabled explicitly", () => {
@@ -122,10 +131,10 @@ test("object storage can adopt the configured English brand identifier without r
     expect(source).toContain("setting.pathPrefix || DEFAULT_OSS_PATH_PREFIX");
 });
 
-test("appearance management exposes a server-side reset to the built-in THQ Video brand", async () => {
+test("appearance management exposes a server-side reset to the built-in brand", async () => {
     const [pageSource, apiSource] = await Promise.all([Promise.resolve(moduleGroupSource("pages/admin/settings/appearance-settings-page.tsx")), Bun.file(new URL("../src/services/api/appearance.ts", import.meta.url)).text()]);
 
-    expect(pageSource).toContain("恢复 THQ Video 默认");
+    expect(pageSource).toContain("恢复内置默认");
     expect(pageSource).toContain("resetAdminAppearance()");
     expect(pageSource).toContain("已上传文件仍保留在存储资源中");
     expect(apiSource).toContain('http.delete<{ setting: AdminAppearance }>("/admin/settings/appearance")');

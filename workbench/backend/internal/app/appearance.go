@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -161,7 +162,9 @@ func (s *Service) Appearance() (*PublicAppearanceSetting, error) {
 		return nil, err
 	}
 	value = s.resolveAvailableAppearanceAssets(value)
-	return publicAppearanceSetting(setting, value), nil
+	result := publicAppearanceSetting(setting, value)
+	s.applyHostBranding(result)
+	return result, nil
 }
 
 func (s *Service) AdminAppearance(actor *model.User) (*AdminAppearanceSetting, error) {
@@ -173,9 +176,11 @@ func (s *Service) AdminAppearance(actor *model.User) (*AdminAppearanceSetting, e
 		return nil, err
 	}
 	value = s.resolveAvailableAppearanceAssets(value)
+	public := publicAppearanceSetting(setting, value)
+	s.applyHostBranding(public)
 	result := &AdminAppearanceSetting{
 		AppearanceSetting: value,
-		Public:            *publicAppearanceSetting(setting, value),
+		Public:            *public,
 		Configured:        setting != nil,
 	}
 	if setting != nil {
@@ -298,7 +303,7 @@ func (s *Service) ResetAppearance(actor *model.User) (*AdminAppearanceSetting, e
 		return nil, err
 	}
 	after := defaultAppearanceSetting()
-	if err := s.appendAdminAudit(actor, "appearance.reset", "system_setting", appearanceSettingKey, "恢复 THQ Video 默认品牌标识", map[string]any{"before": before, "after": after}); err != nil {
+	if err := s.appendAdminAudit(actor, "appearance.reset", "system_setting", appearanceSettingKey, "恢复内置默认品牌标识", map[string]any{"before": before, "after": after}); err != nil {
 		return nil, err
 	}
 	return s.AdminAppearance(actor)
@@ -829,9 +834,67 @@ func (s *Service) appearanceBrandName() string {
 func (s *Service) appearanceIdentity() (string, string) {
 	_, value, err := s.readAppearance()
 	if err != nil || strings.TrimSpace(value.BrandName) == "" {
-		return defaultAppearanceBrandName, defaultAppearanceBrandSlug
+		value.BrandName = defaultAppearanceBrandName
+		value.BrandSlug = defaultAppearanceBrandSlug
+	}
+	if branding, ok := s.hostBranding(); ok && strings.TrimSpace(branding.SystemName) != "" {
+		return strings.TrimSpace(branding.SystemName), value.BrandSlug
 	}
 	return value.BrandName, value.BrandSlug
+}
+
+func (s *Service) applyHostBranding(appearance *PublicAppearanceSetting) {
+	if appearance == nil {
+		return
+	}
+	branding, ok := s.hostBranding()
+	if !ok {
+		return
+	}
+	if name := strings.TrimSpace(branding.SystemName); name != "" {
+		appearance.BrandName = name
+		appearance.SEOTitle = name
+		appearance.SEODescription = name + "，面向 AI 影视与短剧创作的工作台。"
+		appearance.FooterCopyright = fmt.Sprintf("© %d %s. All rights reserved.", time.Now().Year(), name)
+		appearance.Canvas.AgentName = effectiveCanvasAgentName(appearance.Canvas.AgentName, name)
+	}
+	if logo := strings.TrimSpace(branding.Logo); logo != "" {
+		appearance.LogoURL = logo
+		appearance.DarkLogoURL = logo
+		appearance.LogoConfigured = true
+		appearance.DarkLogoConfigured = true
+		// New API's system logo is rendered directly rather than inside the
+		// standalone Workbench's decorative logo frame.
+		appearance.LogoFrameEnabled = false
+	}
+}
+
+func effectiveCanvasAgentName(agentName string, brandName string) string {
+	agentName = strings.TrimSpace(agentName)
+	if agentName != "" && agentName != defaultAppearanceBrandName && agentName != "影策" {
+		return agentName
+	}
+	if brandName = strings.TrimSpace(brandName); brandName != "" {
+		return brandName
+	}
+	return defaultAppearanceBrandName
+}
+
+func (s *Service) hostBranding() (WorkbenchHostBranding, bool) {
+	if s == nil || s.host == nil {
+		return WorkbenchHostBranding{}, false
+	}
+	host, ok := s.host.(WorkbenchBrandingHost)
+	if !ok {
+		return WorkbenchHostBranding{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	branding, err := host.Branding(ctx)
+	if err != nil {
+		return WorkbenchHostBranding{}, false
+	}
+	return branding, true
 }
 
 func appearanceAssetURL(slot string, revision string) string {
