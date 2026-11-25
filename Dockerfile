@@ -49,7 +49,7 @@ COPY --from=builder /build/integrations/studio-agent/schema ./integrations/studi
 COPY --from=builder /build/service/resources/studio_previs_worker.js ./service/resources/studio_previs_worker.js
 RUN --mount=type=tmpfs,target=/root/.cache/go-build,size=3221225472 \
     --mount=type=tmpfs,target=/tmp,size=3221225472 \
-    GOMEMLIMIT=1024MiB GOGC=50 go build -p "${GO_BUILD_PROCS}" -pgo="$(go list -m -f '{{.Dir}}' github.com/Calcium-Ion/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
+    GOMEMLIMIT=1024MiB GOGC=50 go build -p "${GO_BUILD_PROCS}" -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 

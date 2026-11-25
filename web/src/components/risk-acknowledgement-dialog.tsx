@@ -259,8 +259,7 @@ export function RiskAcknowledgementDialog({
                   {normalizedRequiredTextParts.map((part) =>
                     part.type === 'static' ? (
                       <span
-                        // oxlint-disable-next-line react/no-array-index-key -- Punctuation can repeat in the fixed sentence order.
-                        key={`static-${index}`}
+                        key={part.key}
                         className='text-muted-foreground bg-background/70 border-border w-fit rounded-md border px-2 py-1.5 font-mono text-sm select-none'
                       >
                         {part.text}

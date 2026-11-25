@@ -354,7 +354,7 @@ it('shows and removes a single provider override while retaining the per-call de
     ]
   )
   expect(
-    screen.getByRole('tab', { name: 'Per-request (deprecated)' })
+    screen.getByRole('tab', { name: 'Fixed price' })
   ).toHaveAttribute('aria-selected', 'true')
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Alpha' }))

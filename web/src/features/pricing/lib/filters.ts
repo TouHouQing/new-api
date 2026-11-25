@@ -88,6 +88,13 @@ export function getModelQuotaType(
   listedModel: PricingModel
 ): Exclude<QuotaTypeOption, 'all'> | undefined {
   const model = withBasePricing(listedModel)
+  if (
+    model.billing_plugin_variants?.length &&
+    !model.ordinary_pricing &&
+    hasTaskUsageSchema(model)
+  ) {
+    return QUOTA_TYPES.TASK
+  }
   const display = getModelPriceDisplay(model)
   if (display.kind === 'fixed') {
     return display.unit === 'second' ? QUOTA_TYPES.SECOND : QUOTA_TYPES.REQUEST

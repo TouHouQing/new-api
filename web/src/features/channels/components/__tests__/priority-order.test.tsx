@@ -223,6 +223,18 @@ async function mount(view: 'table' | 'card' = 'card', enabled = true) {
       .setup()
       .click(screen.getByRole('button', { name: 'Drag mode' }))
     await screen.findByRole('button', { name: 'Reorder channel 3' })
+  } else {
+    await waitFor(() => {
+      const dragMode = screen.getByRole('button', { name: 'Drag mode' })
+      if (
+        localStorage.getItem('enable-tag-mode') === 'true' ||
+        localStorage.getItem('channels-id-sort') === 'true'
+      ) {
+        expect(dragMode).toBeDisabled()
+      } else {
+        expect(dragMode).toBeEnabled()
+      }
+    })
   }
   return { client, router }
 }
