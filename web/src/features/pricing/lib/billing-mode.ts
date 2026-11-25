@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { PricingModel } from '../types'
 import { billingModeLabelKey, getModelPriceDisplay } from './billing-display'
+import { withBasePricing } from './plugin-pricing'
 
 export type BillingModeLabelKey =
   | 'Per Second'
@@ -27,7 +28,8 @@ export type BillingModeLabelKey =
   | 'Billing unit unconfirmed'
 
 export function getBillingModeLabelKey(
-  model: PricingModel
+  listedModel: PricingModel
 ): BillingModeLabelKey {
+  const model = withBasePricing(listedModel)
   return billingModeLabelKey(getModelPriceDisplay(model))
 }

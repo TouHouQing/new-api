@@ -35,6 +35,7 @@ import {
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
 import { isTokenBasedModel } from './model-helpers'
+import { withBasePricing } from './plugin-pricing'
 import { calculateTokenPrice } from './price'
 
 // ----------------------------------------------------------------------------
@@ -84,8 +85,9 @@ export function filterByGroup(
 
 /** Pricing category of the active configuration, shared by filters and counts. */
 export function getModelQuotaType(
-  model: PricingModel
+  listedModel: PricingModel
 ): Exclude<QuotaTypeOption, 'all'> | undefined {
+  const model = withBasePricing(listedModel)
   const display = getModelPriceDisplay(model)
   if (display.kind === 'fixed') {
     return display.unit === 'second' ? QUOTA_TYPES.SECOND : QUOTA_TYPES.REQUEST
@@ -157,9 +159,10 @@ const PRICE_SORTS: Partial<
  * generically instead of presenting every value as a per-request price.
  */
 function getSortPrice(
-  model: PricingModel,
+  listedModel: PricingModel,
   kind: SortPriceKind
 ): number | undefined {
+  const model = withBasePricing(listedModel)
   if (kind === 'fixed') {
     const example = getCardExamplePrice(model, { tokenUnit: 'M' })
     if (example) return example.total

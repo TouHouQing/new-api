@@ -2861,6 +2861,7 @@
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
     "footer.newapi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "For a stronger password": "让密码更强",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高级自定义渠道仅对 /v1/responses 且不做协议转换的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "对于私有部署，格式为：https://fastgpt.run/api/openapi",
@@ -5065,6 +5066,7 @@
     "Re-enable on success": "成功后重新启用",
     "Re-login": "重新登录",
     "Read channels": "读取渠道",
+    "Read the plugin code before installing it.": "安装前请先查看插件代码。",
     "Ready": "已就绪",
     "Ready to initialize": "准备初始化",
     "Ready to simplify": "准备好简化",
@@ -10702,6 +10704,8 @@
     "Portuguese": "葡萄牙语",
     "Korean": "韩语",
     "Arabic": "阿拉伯语",
-    "Hindi": "印地语"
+    "Hindi": "印地语",
+    "By clicking sign in, you agree to our": "点击登录即表示您同意我们的",
+    "By creating an account, you agree to our": "创建账户即表示您同意我们的"
   }
 }
