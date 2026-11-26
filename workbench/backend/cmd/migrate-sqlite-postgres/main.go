@@ -122,8 +122,8 @@ func publicTableNames(db *gorm.DB) ([]string, error) {
 
 // validateTargetTableNames compares the existing PostgreSQL schema against the
 // same business-table list used by Models() and migrations().
-// schema_migrations is created by database.MigrateSchema and is intentionally
-// not part of the row-copy list, so it is allowed as the only system table.
+// The two schema migration ledgers are managed by database.MigrateSchema and
+// are intentionally not part of the row-copy list.
 func validateTargetTableNames(actual []string) error {
 	expected := make(map[string]struct{}, len(migrations()))
 	for _, migration := range migrations() {
@@ -142,7 +142,7 @@ func validateTargetTableNames(actual []string) error {
 	}
 	extra := make([]string, 0)
 	for name := range actualSet {
-		if name == "schema_migrations" {
+		if name == "schema_migrations" || name == "yingce_schema_migrations" {
 			continue
 		}
 		if _, ok := expected[name]; !ok {
@@ -405,7 +405,7 @@ func verifyMigrationCoverage(db *gorm.DB) error {
 		}
 		return fmt.Errorf("迁移清单缺少表：%s", strings.Join(missing, ", "))
 	}
-	declared := map[string]bool{"schema_migrations": true}
+	declared := map[string]bool{"schema_migrations": true, "yingce_schema_migrations": true}
 	for _, migration := range migrations() {
 		declared[migration.name] = true
 	}
@@ -426,6 +426,10 @@ func migrations() []tableMigration {
 		migrateTable[model.Tool]("tools"),
 		migrateTable[model.ToolFavorite]("tool_favorites"),
 		migrateTable[model.User]("users"),
+		migrateTable[model.Team]("teams"),
+		migrateTable[model.TeamMembership]("team_memberships"),
+		migrateTable[model.TeamInvitation]("team_invitations"),
+		migrateTable[model.CreditTransfer]("credit_transfers"),
 		migrateTable[model.UserGroup]("user_groups"),
 		migrateTable[model.UserGroupChannel]("user_group_channels"),
 		migrateTable[model.UserAvatar]("user_avatars"),
@@ -448,15 +452,24 @@ func migrations() []tableMigration {
 		migrateTable[model.NotificationQuota]("notification_quota"),
 		migrateTable[model.SMSChannel]("sms_channels"),
 		migrateTable[model.SMSRecord]("sms_records"),
+		migrateTable[model.ChannelWebsite]("channel_websites"),
 		migrateTable[model.ModelChannel]("model_channels"),
 		migrateTable[model.ChannelModel]("channel_models"),
 		migrateTable[model.ChannelModelPriceTier]("channel_model_price_tiers"),
+		migrateTable[model.ChannelCatalogSnapshot]("channel_catalog_snapshots"),
+		migrateTable[model.ChannelProtocolSelection]("channel_protocol_selections"),
 		migrateIDSequences(),
 		migrateTable[model.LogicalModel]("logical_models"),
 		migrateTable[model.LogicalModelRevision]("logical_model_revisions"),
 		migrateTable[model.LogicalModelRoute]("logical_model_routes"),
 		migrateTable[model.RouteAttempt]("route_attempts"),
 		migrateTable[model.ApiCallLog]("api_call_logs"),
+		migrateTable[model.SiteTrafficEvent]("site_traffic_events"),
+		migrateSeededTable[model.MCPServerTemplate]("mcp_server_templates"),
+		migrateTable[model.MCPConnection]("mcp_connections"),
+		migrateTable[model.MCPConnectionGrant]("mcp_connection_grants"),
+		migrateTable[model.MCPToolExecution]("mcp_tool_executions"),
+		migrateTable[model.MCPStorageUsage]("mcp_storage_usages"),
 		migrateTable[model.ModelPricing]("model_pricings"),
 		migrateTable[model.CreditAccount]("credit_accounts"),
 		migrateTable[model.CreditLedgerEntry]("credit_ledger_entries"),
@@ -499,7 +512,11 @@ func migrations() []tableMigration {
 		migrateTable[model.SkillCurationCategory]("skill_curation_categories"),
 		migrateTable[model.SkillCurationRootAssignment]("skill_curation_root_assignments"),
 		migrateTable[model.SkillCurationAssignment]("skill_curation_assignments"),
+		migrateTable[model.OfficialAsset]("official_assets"),
+		migrateTable[model.OfficialAssetImport]("official_asset_imports"),
+		migrateTable[model.OfficialAssetRecommendation]("official_asset_recommendations"),
 		migrateTable[model.Resource]("resources"),
+		migrateTable[model.TeamAssetPublication]("team_asset_publications"),
 		migrateTable[model.ResourceDeletionJob]("resource_deletion_jobs"),
 		migrateTable[model.ResourceOffloadJob]("resource_offload_jobs"),
 		migrateTable[model.AnnouncementImageDraft]("announcement_image_drafts"),
@@ -530,6 +547,7 @@ func migrations() []tableMigration {
 		migrateIntroducedTable[model.ProjectShotPlanRecord]("project_shot_plan_records", 70),
 		migrateTable[model.StyleProfile]("style_profiles"),
 		migrateTable[model.EcommerceProject]("ecommerce_projects"),
+		migrateTable[model.EcommerceRound]("ecommerce_rounds"),
 		migrateTable[model.EcommerceKnowledgeSource]("ecommerce_knowledge_sources"),
 		migrateTable[model.EcommerceKnowledgeEntry]("ecommerce_knowledge_entries"),
 		migrateTable[model.EcommerceCreativeRecommendation]("ecommerce_creative_recommendations"),
@@ -562,6 +580,9 @@ func migrations() []tableMigration {
 		migrateTable[model.BannerAnnouncement]("banner_announcements"),
 		migrateTable[model.CreationRun]("creation_runs"),
 		migrateTable[model.CreationSubmission]("creation_submissions"),
+		migrateTable[model.CreationConversation]("creation_conversations"),
+		migrateTable[model.CreationConversationMessage]("creation_conversation_messages"),
+		migrateTable[model.CreationConversationResource]("creation_conversation_resources"),
 		migrateTable[model.Task]("tasks"),
 		migrateTable[model.WorkbenchTool]("workbench_tools"),
 		migrateTable[model.WorkbenchPreset]("workbench_presets"),
@@ -569,6 +590,7 @@ func migrations() []tableMigration {
 		migrateTable[model.PoseLibrarySource]("pose_library_sources"),
 		migrateTable[model.PoseLibraryItem]("pose_library_items"),
 		migrateTable[model.CloudAgentExecution]("cloud_agent_executions"),
+		migrateTable[model.CloudAgentHistoryArchive]("cloud_agent_history_archives"),
 		migrateTable[model.CloudAgentEventRecord]("cloud_agent_event_records"),
 		migrateTable[model.CloudAgentMessageRecord]("cloud_agent_message_records"),
 		migrateTable[model.CloudAgentCanvasMutation]("cloud_agent_canvas_mutations"),
@@ -582,6 +604,7 @@ func migrations() []tableMigration {
 		migrateTable[model.AgentMemoryRevision]("agent_memory_revisions"),
 		migrateTable[model.AgentMemoryDocument]("agent_memory_documents"),
 		migrateTable[model.AgentMemoryDocumentRevision]("agent_memory_document_revisions"),
+		migrateTable[model.AgentStorageUsage]("agent_storage_usages"),
 		migrateTable[model.TaskTextDelta]("task_text_delta"),
 		migrateTable[model.TaskLog]("task_logs"),
 		migrateTable[model.Result]("results"),

@@ -1,4 +1,5 @@
 import { translate } from "@/i18n";
+import { hasSkillLibraryAccess } from "@/lib/skill-access";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { canvasGenerationTaskDraft } from "@/lib/canvas/canvas-task-draft";
 import { imageEditRetryContext } from "@/lib/canvas/canvas-image-edit-retry";
@@ -47,7 +48,9 @@ import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationFailureMetadata, unchangedModeratedPrompt } from "@/lib/generation-error";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { videoEnhanceSourceReference, videoEnhanceTaskInput, type VideoEnhanceParams } from "@/lib/canvas/canvas-video-enhance";
+import { videoEnhanceTaskInput } from "@/lib/canvas/canvas-video-enhance";
+import { videoDepthTaskInput } from "@/lib/canvas/canvas-video-depth";
+import { videoProcessingSourceReference } from "@/lib/canvas/canvas-video-processing";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import type { Skill } from "@/services/api/skills";
 import { skillRuntime, type SkillRuntimeMetadata } from "@/services/skill-runtime";
@@ -195,9 +198,7 @@ export function useCanvasGenerationRetry({
                     message.error(translate("canvasPage.retry.layerNoModel"));
                     return;
                 }
-                const config = layerDecompositionConfig(buildGenerationConfig(effectiveConfig, node, "image"), model, {
-                    size: imageLayerOutputSize(effectiveConfig, model, extraction.canvas),
-                });
+                const config = layerDecompositionConfig(buildGenerationConfig(effectiveConfig, node, "image"), model, { size: imageLayerOutputSize(effectiveConfig, model, extraction.canvas) });
                 config.transparentBackground = extraction.index > 0 ? "true" : "false";
                 if (!config.size || !supportsExperimentalLayerExtraction(config, model) || !isAiConfigReady(config, model)) {
                     message.error(translate("canvasPage.retry.layerModelUnsupported"));
@@ -216,13 +217,7 @@ export function useCanvasGenerationRetry({
                 const reference =
                     !removing && extraction.source
                         ? { id: extraction.sourceNodeId, name: "原图", type: extraction.source.mimeType || "image/png", ...extraction.source }
-                        : {
-                              id: source!.id,
-                              name: `${source!.title || "图层"}.png`,
-                              type: source!.metadata!.mimeType || "image/png",
-                              dataUrl: source!.metadata!.content!,
-                              storageKey: source!.metadata!.storageKey,
-                          };
+                        : { id: source!.id, name: `${source!.title || "图层"}.png`, type: source!.metadata!.mimeType || "image/png", dataUrl: source!.metadata!.content!, storageKey: source!.metadata!.storageKey };
                 const controller = startGenerationRequest(node.id, extraction.sourceNodeId, node.id);
                 setRunningNodeId(node.id);
                 let retryTaskId = node.metadata?.taskId;
@@ -268,12 +263,7 @@ export function useCanvasGenerationRetry({
                             referenceImages: [reference],
                             signal: controller.signal,
                             ...retryContext,
-                            metadata: {
-                                retry: true,
-                                sourceNodeId: extraction.sourceNodeId,
-                                edit: removing ? "layer-background-removal" : "layer-extraction",
-                                ...imageLayerProviderMetadata(config, extraction.index),
-                            },
+                            metadata: { retry: true, sourceNodeId: extraction.sourceNodeId, edit: removing ? "layer-background-removal" : "layer-extraction", ...imageLayerProviderMetadata(config, extraction.index) },
                         },
                         {
                             bindTask: (task) => {
@@ -287,10 +277,7 @@ export function useCanvasGenerationRetry({
                     setNodes((current) =>
                         current.map((item) =>
                             item.id === node.id && item.metadata?.layerExtraction?.phase === "background-removal-required"
-                                ? {
-                                      ...item,
-                                      metadata: { ...item.metadata, status: "error", errorDetails: translate("canvasPage.retry.needsBackgroundRemoval") },
-                                  }
+                                ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails: translate("canvasPage.retry.needsBackgroundRemoval") } }
                                 : item,
                         ),
                     );
@@ -302,15 +289,7 @@ export function useCanvasGenerationRetry({
                         setNodes((current) =>
                             current.map((item) =>
                                 item.id === node.id && item.metadata?.taskId === retryTaskId
-                                    ? {
-                                          ...item,
-                                          metadata: {
-                                              ...item.metadata,
-                                              status: "error",
-                                              errorDetails: details,
-                                              layerExtraction: { ...item.metadata!.layerExtraction!, rejectedTaskId: item.metadata?.taskId },
-                                          },
-                                      }
+                                    ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails: details, layerExtraction: { ...item.metadata!.layerExtraction!, rejectedTaskId: item.metadata?.taskId } } }
                                     : item,
                             ),
                         );
@@ -339,40 +318,26 @@ export function useCanvasGenerationRetry({
                 }
                 return;
             }
-            // 画质增强节点按自身保存的增强参数重建请求，不能沿用源节点的生成配置。
+            // 处理节点按保存的参数重建请求，不能落入普通视频生成。
             const videoEnhance = node.metadata?.videoEnhance;
-            if (videoEnhance) {
-                const sourceVideoNode = nodesRef.current.find((item) => item.id === videoEnhance.sourceNodeId);
+            const videoDepth = node.metadata?.videoDepth;
+            const videoProcessing = videoDepth || videoEnhance;
+            if (videoProcessing) {
+                const sourceVideoNode = nodesRef.current.find((item) => item.id === videoProcessing.sourceNodeId);
                 if (!sourceVideoNode || (!sourceVideoNode.metadata?.storageKey && !sourceVideoNode.metadata?.content)) {
-                    message.error(translate("canvasPage.retry.enhanceSourceMissing"));
+                    message.error(translate(videoDepth ? "canvasPage.retry.depthSourceMissing" : "canvasPage.retry.enhanceSourceMissing"));
                     return;
                 }
-                const params: VideoEnhanceParams = {
-                    model: videoEnhance.model,
-                    resolution: videoEnhance.resolution,
-                    fps: videoEnhance.fps,
-                    bitrateLevel: videoEnhance.bitrateLevel,
-                    bitrate: videoEnhance.bitrate,
-                };
                 const retryContext = node.metadata?.taskId ? await createGenerationRetryContext(node.metadata.taskId, node.metadata.attemptGroupId) : {};
                 const controller = startGenerationRequest(node.id, sourceVideoNode.id, node.id);
                 setRunningNodeId(node.id);
                 setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...resetGenerationTaskMetadata(item.metadata, "loading"), errorDetails: undefined } } : item)));
                 let retryTaskId: string | undefined;
                 try {
+                    const inputOptions = { config: effectiveConfig, source: videoProcessingSourceReference(sourceVideoNode), sourceNodeId: sourceVideoNode.id, projectId, nodeId: node.id, signal: controller.signal };
+                    const input = videoDepth ? videoDepthTaskInput({ ...inputOptions, params: videoDepth }) : videoEnhanceTaskInput({ ...inputOptions, params: videoEnhance! });
                     await runCanvasGenerationTaskToConsumer(
-                        {
-                            ...videoEnhanceTaskInput({
-                                config: effectiveConfig,
-                                params,
-                                source: videoEnhanceSourceReference(sourceVideoNode),
-                                sourceNodeId: sourceVideoNode.id,
-                                projectId,
-                                nodeId: node.id,
-                                signal: controller.signal,
-                            }),
-                            ...retryContext,
-                        },
+                        { ...input, ...retryContext },
                         {
                             bindTask: (task) => {
                                 retryTaskId = task.id;
@@ -383,7 +348,7 @@ export function useCanvasGenerationRetry({
                     );
                 } catch (error) {
                     if (controller.signal.aborted || isGenerationCanceled(error)) return;
-                    const details = error instanceof Error ? error.message : translate("canvasPage.retry.enhanceFailed");
+                    const details = error instanceof Error ? error.message : translate(videoDepth ? "canvasPage.retry.depthFailed" : "canvasPage.retry.enhanceFailed");
                     message.error(details);
                     if (!isCanvasGenerationDurableAckError(error))
                         setNodes((current) => current.map((item) => (item.id === node.id && (!retryTaskId || item.metadata?.taskId === retryTaskId) ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails: details } } : item)));
@@ -398,7 +363,7 @@ export function useCanvasGenerationRetry({
                 message.warning(translate("canvasPage.retry.notRetryable"));
                 return;
             }
-            const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            const sourceNode = node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
@@ -456,11 +421,13 @@ export function useCanvasGenerationRetry({
                 setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, ...failure } } : item)));
                 return;
             }
-            let skillMetadata: SkillRuntimeMetadata = {
-                skillIds: node.metadata?.skillIds || [],
-                skillVersions: node.metadata?.skillVersions || [],
-                skillFiles: node.metadata?.skillFiles || [],
-            };
+            let skillMetadata: SkillRuntimeMetadata = hasSkillLibraryAccess()
+                ? {
+                      skillIds: node.metadata?.skillIds || [],
+                      skillVersions: node.metadata?.skillVersions || [],
+                      skillFiles: node.metadata?.skillFiles || [],
+                  }
+                : {};
             let context = rawContext;
             if (rawContext) {
                 try {
@@ -539,7 +506,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
             }
-            const storedVideoImages = node.type === CanvasNodeType.Video && !context?.referenceImages.length ? await resolveStoredReferenceImages(node.metadata?.references) : [];
+            const storedVideoImages = node.type === CanvasNodeType.Video && !node.metadata?.videoReferenceMode && !context?.referenceImages.length ? await resolveStoredReferenceImages(node.metadata?.references) : [];
             if (storedVideoImages === null) {
                 markMissingReferences(node.id, setNodes);
                 message.error(translate("canvasPage.retry.referenceLost"));
@@ -809,7 +776,6 @@ export function useCanvasGenerationRetry({
                             resolvedCharacterVersions: context?.resolvedCharacterVersions || [],
                             ...styleMetadata,
                             ...skillMetadata,
-                            nativeImageEdit,
                         },
                     });
                     return;

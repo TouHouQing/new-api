@@ -60,6 +60,13 @@ func (e *mediaRecoveryError) Unwrap() error { return e.cause }
 var mediaRecoverySlots = make(chan struct{}, 2)
 var mediaRecoveryDelays = []time.Duration{15 * time.Second, time.Minute, 3 * time.Minute, 10 * time.Minute}
 
+func mediaCheckpointItemLimit(mode string) int {
+	if mode == "image" {
+		return 128
+	}
+	return 32
+}
+
 func mediaStageLabel(stage string) string {
 	switch stage {
 	case "download":
@@ -88,11 +95,7 @@ func (s *Service) decodeMediaCheckpoint(task *model.Task) (*mediaCheckpoint, err
 	if err := json.Unmarshal([]byte(plain), &checkpoint); err != nil {
 		return nil, err
 	}
-	maxItems := 32
-	if task.Type == model.TaskTypeImageOperation {
-		maxItems = 144
-	}
-	if len(checkpoint.Items) == 0 || len(checkpoint.Items) > maxItems || (checkpoint.Mode != "image" && checkpoint.Mode != "video" && checkpoint.Mode != "audio") {
+	if len(checkpoint.Items) == 0 || len(checkpoint.Items) > mediaCheckpointItemLimit(checkpoint.Mode) || (checkpoint.Mode != "image" && checkpoint.Mode != "video" && checkpoint.Mode != "audio") {
 		return nil, errors.New("作品恢复信息无效")
 	}
 	return &checkpoint, nil
@@ -126,7 +129,7 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 	if task.Status != model.TaskStatusRunning {
 		return nil, false, nil
 	}
-	if len(references) == 0 || len(references) > 32 {
+	if len(references) == 0 || len(references) > mediaCheckpointItemLimit(mode) {
 		return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("生成结果数量超过恢复限制")}
 	}
 	if task.MediaRecoveryJSON != "" {
@@ -138,13 +141,7 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 		if len(reference.URL) > 16_384 {
 			return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("上游媒体地址过长")}
 		}
-		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType}}
-		if mode == "audio" {
-			labels := map[string]interface{}{}
-			addProtocolMediaOutputLabels(labels, reference)
-			item.Reference.Name = stringValue(labels["name"])
-			item.Reference.Role = stringValue(labels["role"])
-		}
+		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, Role: reference.Role, Order: reference.Order, Metadata: reference.Metadata}}
 		// Inline bytes are staged, never stored as a large base64 DB checkpoint.
 		if reference.DataURL != "" {
 			mimeType, data, decodeErr := decodeProviderDataURL(reference.DataURL)
@@ -237,7 +234,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				if err := s.saveMediaCheckpoint(task, checkpoint, "download"); err != nil {
 					return nil, err
 				}
-				config, err = s.savedTaskProviderConfig(task, config)
+				config, err = s.resolveProviderConfig(config, task)
 				if err != nil {
 					return nil, &mediaRecoveryError{stage: "download", cause: err}
 				}
@@ -302,8 +299,18 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			}
 			output["nativeImageEdit"] = map[string]any{"kind": kind, "sourceResourceId": edit.ResourceID, "sourceSha256": edit.Source.SHA256, "recipeSha256": editSignature}
 		}
+		if len(item.Reference.Metadata) > 0 {
+			output["metadata"] = item.Reference.Metadata
+		}
+		if item.Reference.Name != "" {
+			output["name"] = item.Reference.Name
+		}
 		if checkpoint.Mode == "audio" {
-			addProtocolMediaOutputLabels(output, item.Reference)
+			labels := map[string]interface{}{}
+			addProtocolMediaOutputLabels(labels, item.Reference)
+			for key, value := range labels {
+				output[key] = value
+			}
 		}
 		items = append(items, output)
 	}
@@ -326,7 +333,9 @@ func retryableMediaRecovery(err error) bool {
 	if errors.Is(err, errMediaStagingFull) {
 		return true
 	}
-	if retryableProtocolMediaDownload(err) || errors.Is(err, context.DeadlineExceeded) {
+	// 作品暂停、租约轮换等会取消 worker context；上游已出图时必须重试下载，不能当成不可恢复失败。
+	// 用户主动取消时任务状态已是 cancelled，handleMediaRecoveryFailure 会因状态冲突退出，不会误重试。
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || retryableProtocolMediaDownload(err) {
 		return true
 	}
 	// 对象存储的 503 / 限流 / 超时由各家 SDK 的错误类型表达，不是 providerHTTPError。

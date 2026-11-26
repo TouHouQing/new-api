@@ -1,18 +1,17 @@
 import { useTranslation } from "react-i18next";
 import { AudioSettingsPanel } from "@/components/audio-settings-panel";
-import { audioFormatLabelForConfig, audioSpeedLabel, audioVoiceLabelForConfig, isLocalSeparationConfig, isLocalMusicConfig } from "@/lib/audio-generation";
+import { audioFormatLabelForConfig, audioSpeedLabel, canvasAudioSource } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasSettingsPopover, type CanvasSettingsPlacement } from "./canvas-settings-popover";
+import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import type { CanvasAudioVoiceBinding } from "@/lib/canvas/canvas-audio-voice-bindings";
 
 export type CanvasAudioSettingKey =
-    | "audioVoice"
+    | "audioMode"
     | "audioStems"
-    | "audioMusicMode"
-    | "audioLyrics"
-    | "audioSeconds"
-    | "audioBpm"
+    | "audioVoice"
     | "audioFormat"
     | "audioSpeed"
     | "audioLanguage"
@@ -29,23 +28,24 @@ export type CanvasAudioSettingKey =
     | "audioEmotionSurprised"
     | "audioEmotionCalm";
 type AudioPopoverProps = {
-    config: AiConfig;
+    config: AiConfig & { audioVoiceBindings?: CanvasAudioVoiceBinding[] };
+    referenceAudioLabels?: string[];
+    references?: CanvasResourceReference[];
+    onBindingsChange?: (bindings: CanvasAudioVoiceBinding[]) => void;
     onConfigChange: (key: CanvasAudioSettingKey, value: string) => void;
     buttonClassName?: string;
     placement?: CanvasSettingsPlacement;
 };
 
-export function CanvasAudioSettingsPopover({ config, onConfigChange, ...popover }: AudioPopoverProps) {
+export function CanvasAudioSettingsPopover({ config, referenceAudioLabels = [], references, onBindingsChange, onConfigChange, ...popover }: AudioPopoverProps) {
     const { t } = useTranslation();
     const theme = canvasThemes[useActiveTheme()];
-    const parts = isLocalMusicConfig(config)
-        ? [config.audioMusicMode === "song" ? "填词歌曲" : "纯音乐", `${config.audioSeconds || "30"}秒`, `${config.audioBpm || "90"} BPM`]
-        : isLocalSeparationConfig(config)
-          ? [config.audioStems === "all" ? "全部五轨" : "人声与伴奏", "WAV"]
-          : [audioVoiceLabelForConfig(config, config.audioVoice) || t("canvasA.audioSettings.noVoice"), audioFormatLabelForConfig(config, config.audioFormat), audioSpeedLabel(config.audioSpeed)];
+    const source = canvasAudioSource(config, referenceAudioLabels);
+    const referenceVoice = source.mode === "unified_edit" && referenceAudioLabels.length > 0;
+    const parts = [source.label, audioFormatLabelForConfig(config, config.audioFormat), ...(referenceVoice ? [] : [audioSpeedLabel(config.audioSpeed)])];
     return (
         <CanvasSettingsPopover {...popover} label={t("canvasA.audioSettings.label")} summary={parts.join(" · ")}>
-            <AudioSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} className="space-y-4" />
+            <AudioSettingsPanel config={{ ...config, audioMode: source.mode }} referenceAudioLabels={referenceAudioLabels} references={references} onBindingsChange={onBindingsChange} onConfigChange={onConfigChange} theme={theme} className="space-y-4" />
         </CanvasSettingsPopover>
     );
 }

@@ -238,6 +238,8 @@ func doJSON(req *http.Request, target interface{}) error {
 	return nil
 }
 
+type providerProxyURLKey struct{}
+
 func doBinary(req *http.Request) ([]byte, string, error) {
 	return doBinaryWithConsumer(req, nil)
 }
@@ -260,7 +262,7 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 	cacheManagementRequest := requestKind == "cache-create" || requestKind == "cache-delete"
 	responseLimit := maxProviderResponseBytes
 	channelID := ""
-	channelProxyURL := ""
+	channelProxyURL, _ := req.Context().Value(providerProxyURLKey{}).(string)
 	frozen, frozenTransport := req.Context().Value(frozenProviderTransportKey{}).(frozenProviderTransport)
 	recoveryRequest := frozenTransport && (requestKind == "poll" || requestKind == "cancel" || requestKind == "cancel-query" || requestKind == "download")
 	if metadata, ok := req.Context().Value(providerAnalyticsKey{}).(providerAnalyticsContext); ok && metadata.Service != nil {
@@ -325,13 +327,12 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 	if runtimeService != nil && runtimeService.host != nil && req.URL.Host == "newapi.workbench.invalid" {
 		resp, err = runtimeService.relayWorkbench(req)
 	} else {
-		if _, err := ValidateOutboundURL(req.URL.String()); err != nil {
-			recordProviderRequest(req, startedAt, 0, nil, err)
-			return nil, "", err
+		if _, validateErr := ValidateOutboundURLWithProxy(req.URL.String(), channelProxyURL); validateErr != nil {
+			recordProviderRequest(req, startedAt, 0, nil, validateErr)
+			return nil, "", validateErr
 		}
 		ApplyDefaultOutboundHeaders(req)
-		client := OutboundHTTPClientWithProxy(requestTimeout, channelProxyURL)
-		resp, err = client.Do(req)
+		resp, err = OutboundHTTPClientWithProxy(requestTimeout, channelProxyURL).Do(req)
 	}
 	if err != nil {
 		err = providerConnectionError(err)
@@ -463,6 +464,9 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
 		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: requestPayloadForLog(req), ResponseBody: SanitizeAPICallPayload(responseBody, ""),
 	}
+	if requestKind == "create" {
+		callLog.GenerationContentJSON = metadata.GenerationContentJSON
+	}
 	channelSlotFailure := false
 	if code, message := ChannelSlotFailureDetails(requestErr); code != "" {
 		channelSlotFailure = true
@@ -480,6 +484,19 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 		}
 	}
 	metadata.Service.EnrichAPICallLog(&callLog, responseBody)
+	if metadata.ProtocolReceipt != nil && (requestKind == "create" || requestKind == "poll") {
+		if requestKind == "create" {
+			callLog.ProviderRequestID = ""
+		}
+		if requestErr == nil && statusCode >= 200 && statusCode < 300 {
+			if receipt, err := metadata.ProtocolReceipt.decode(responseBody); err == nil {
+				callLog.ProviderStatus = firstNonEmpty(callLog.ProviderStatus, string(receipt.Status))
+				if requestKind == "create" {
+					callLog.ProviderRequestID = receipt.TaskID
+				}
+			}
+		}
+	}
 	callLog.Error = withUserVisibleLogError(requestErr, callLog.Error)
 	if err := metadata.Service.LogAPICall(callLog); err != nil {
 		if !channelSlotFailure && metadata.Billing != nil {

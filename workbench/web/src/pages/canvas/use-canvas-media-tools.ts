@@ -27,7 +27,8 @@ import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { submitNativeLayerWorkflow } from "@/services/canvas-native-layer-workflow";
 import { confirmedImageLayerWorkflow } from "@/lib/canvas/confirmed-image-layer-workflow";
 import { prepareRasterSource } from "@/lib/image-raster";
-import { isValidGridSplit } from "@/lib/canvas/canvas-grid-split";
+import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
+import { isValidGridSplit, layoutGridSplitCells } from "@/lib/canvas/canvas-grid-split";
 import { audioMetadata, buildSourceImageLayerNodeResult, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { audioSeparationConfig, audioSeparationModels } from "@/lib/canvas/canvas-audio-separation";
 import { commitProducedModel } from "@/lib/canvas/produced-model";
@@ -41,11 +42,23 @@ import { TaskAdmissionUnconfirmedError } from "@/services/api/task-admission";
 import { cancelIncompleteImageBatch, reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { commitCanvasGenerationResult } from "@/lib/canvas/canvas-generation-result";
 import { experimentalLayerPrompt, imageLayerGenerationConfig, imageLayerProviderMetadata, parseExperimentalLayerTargets, layerDecompositionConfig, supportsExperimentalLayerExtraction, supportsLayerDecomposition } from "@/lib/canvas/canvas-image-layers";
-import { imageLayerOutputSize, imageLayerPlannerError, imageLayerPlanTargets, imageLayerTargetName, imageLayerRemovalPrompt, type ImageLayerPlanningOptions } from "@/lib/canvas/canvas-image-layer-plan";
+import {
+    applyImageLayerPlanningPurpose,
+    imageLayerOutputSize,
+    imageLayerPlannerError,
+    imageLayerRemovalPrompt,
+    imageLayerPlanningPrompt,
+    imageLayerPlanTargets,
+    imageLayerTargetName,
+    parseImageLayerPlan,
+    type ImageLayerPlanningOptions,
+} from "@/lib/canvas/canvas-image-layer-plan";
 import { imageLayerBackgroundPatch, imageLayerExtractionTargets, resolveImageLayerExtractions, type ImageLayerExtraction } from "@/lib/canvas/canvas-image-layer-strategy";
 import { buildAngleLabel, buildAnglePrompt, createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { validateVideoSegmentBatch } from "@/lib/canvas/canvas-video-regeneration";
-import { listVideoEnhanceModels, VIDEO_ENHANCE_OPERATION, videoEnhanceSourceReference, videoEnhanceTaskInput, type VideoEnhanceParams } from "@/lib/canvas/canvas-video-enhance";
+import { videoEnhanceTaskInput, type VideoEnhanceParams } from "@/lib/canvas/canvas-video-enhance";
+import { videoDepthTaskInput, type VideoDepthParams } from "@/lib/canvas/canvas-video-depth";
+import { listVideoProcessingModels, videoProcessingSourceReference, type VideoProcessingOperation } from "@/lib/canvas/canvas-video-processing";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import {
     buildGenerationConfig,
@@ -59,13 +72,12 @@ import {
 } from "@/lib/canvas/canvas-project-generation";
 import { canvasImageNodeDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { fitImageNodeSize, fitNodeSize, preserveImageNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
-import { emotionReferencePrompt, emotionProviderMask, normalizeEmotionPromptForProvider, resolveEmotionEditPlan } from "@/lib/canvas/canvas-emotion";
+import { compositeEmotionImage, emotionGenerationSizeFor, supportsEmotionEdit, emotionReferencePrompt, emotionProviderMask, normalizeEmotionPromptForProvider, resolveEmotionEditPlan } from "@/lib/canvas/canvas-emotion";
 import { DEFAULT_PORTRAIT_TEXTURE_SETTINGS } from "@/lib/canvas/canvas-portrait-texture";
 import { IMAGE_PROMPT_REVERSE } from "@/lib/prompts";
 import { createPortraitTextureNode, createNineGridNode } from "@/lib/canvas/canvas-image-source";
 import { captureVideoFrames } from "@/lib/canvas/canvas-video-frame";
 import { buildVideoFrameNodes } from "@/lib/canvas/canvas-video-frame-nodes";
-import { mergeVideos, type MergeVideoProgress } from "@/lib/canvas/canvas-video-merge";
 import { extractVideoAudio, trimVideoSegment } from "@/lib/canvas/canvas-video-segment";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -83,7 +95,7 @@ import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle"
 import { runImageLayerExtraction } from "@/services/canvas-image-layer-extraction";
 import { inspectImageLayer } from "@/services/canvas-image-layer-compositor";
 import { calibrateImageLayerPlan } from "@/services/canvas-image-layer-source";
-import { readImageLayerPlanningHistory } from "@/services/canvas-image-layer-planning";
+import { prepareImageLayerPlanningReference, readImageLayerPlanningHistory } from "@/services/canvas-image-layer-planning";
 import { readNativeImageLayerPlan } from "@/lib/canvas/canvas-image-layer-plan-receipt";
 import { resolveImageRequestSize } from "@/services/api/image-validation";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
@@ -159,7 +171,6 @@ export function useCanvasMediaTools({
     const effectiveConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const extractingVideoFramesNodeIdRef = useRef<string | null>(null);
-    const mergeVideoRunningRef = useRef(false);
     const layerSubmissionIds = useRef(new Set<string>());
     const [activeLayerGroupIds, setActiveLayerGroupIds] = useState<ReadonlySet<string>>(new Set());
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
@@ -187,13 +198,12 @@ export function useCanvasMediaTools({
     const [emotionNodeId, setEmotionNodeId] = useState<string | null>(null);
     const [frameDialogNodeId, setFrameDialogNodeId] = useState<string | null>(null);
     const [extractingVideoFramesNodeId, setExtractingVideoFramesNodeId] = useState<string | null>(null);
-    const [mergeVideoProgress, setMergeVideoProgress] = useState<MergeVideoProgress | null>(null);
     const [segmentDialogNodeId, setSegmentDialogNodeId] = useState<string | null>(null);
     const [segmentDialogMode, setSegmentDialogMode] = useState<"audio" | "video" | null>(null);
     const [segmentRunningMode, setSegmentRunningMode] = useState<"audio" | "video" | null>(null);
     const segmentRunningRef = useRef(false);
     const [panoramaConfigNodeId, setPanoramaConfigNodeId] = useState<string | null>(null);
-    const [enhanceDialogNodeId, setEnhanceDialogNodeId] = useState<string | null>(null);
+    const [videoProcessingDialog, setVideoProcessingDialog] = useState<{ nodeId: string; operation: VideoProcessingOperation } | null>(null);
 
     const resolveImageEditStyle = useCallback(
         (node: CanvasNodeData, prompt: string, config: AiConfig) => {
@@ -212,22 +222,17 @@ export function useCanvasMediaTools({
     );
 
     const persistMediaNodes = useCallback(
-        async (mediaNodes: CanvasNodeData[], strict = false) => {
+        async (mediaNodes: CanvasNodeData[]) => {
             const assetIds = new Map<string, string>();
             for (const mediaNode of mediaNodes) {
                 try {
                     const result = await ensureCanvasNodeAsset({ canvasId: projectId, domainProjectId, node: mediaNode, source: "canvas-manual" });
                     assetIds.set(mediaNode.id, result.assetId);
                 } catch (error) {
-                    if (strict) throw error;
-                    message.warning(
-                        translate("canvasPage.mediaTools.mediaNodeAssetWriteFailed", {
-                            error: error instanceof Error ? error.message : translate("canvasPage.common.unknownError"),
-                        }),
-                    );
+                    message.warning(translate("canvasPage.mediaTools.mediaNodeAssetWriteFailed", { error: error instanceof Error ? error.message : translate("canvasPage.common.unknownError") }));
                 }
             }
-            if (assetIds.size > 0 && !strict) {
+            if (assetIds.size > 0) {
                 setNodes((current) =>
                     current.map((item) => {
                         const assetId = assetIds.get(item.id);
@@ -298,74 +303,39 @@ export function useCanvasMediaTools({
         [message, setConnections, setDialogNodeId, setHoveredNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, setToolbarNodeId],
     );
 
-    const processImageNode = useCallback(
-        async (node: CanvasNodeData, recipe: ImageOperationRecipe) => {
-            if (!node.metadata?.content) return;
-            if (imageOperationController.current) {
-                message.info("正在处理图片，可在任务中心查看进度");
-                return;
-            }
-            const controller = new AbortController();
-            imageOperationController.current = controller;
-            const progressKey = `image-operation:${projectId}:${node.id}`;
-            try {
-                await runCanvasImageOperation(
-                    {
-                        projectId,
-                        node,
-                        recipe,
-                        signal: controller.signal,
-                        onTask: (task) => {
-                            void message.loading({ key: progressKey, content: task.stage || "图片处理中，可在任务中心查看", duration: 0 });
-                        },
-                    },
-                    async (task, result, signal) => {
-                        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-                        const source = nodesRef.current.find((item) => item.id === node.id);
-                        if (!source) throw new Error("源图片已删除，处理结果已保留在素材库");
-                        const children = imageOperationNodes(task, result, source, nodesRef.current);
-                        const merged = mergeImageOperationNodes(nodesRef.current, connectionsRef.current, source.id, children);
-                        if (merged.added) {
-                            const saved = await persistCanvasGenerationEffect({
-                                projectId,
-                                effectKey: `image-operation:${task.id}:adopt`,
-                                previousNodes: nodesRef.current,
-                                nodes: merged.nodes,
-                                previousConnections: connectionsRef.current,
-                                connections: merged.connections,
-                                signal,
-                            });
-                            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-                            setNodes(saved.nodes);
-                            setConnections(saved.connections);
-                        }
-                        setSelectedNodeIds(new Set(children.map((child) => child.id)));
-                        setSelectedConnectionId(null);
-                        setDialogNodeId(null);
-                        setCropNodeId(null);
-                        setSplitNodeId(null);
-                        setUpscaleNodeId(null);
-                        setMaskEditNodeId(null);
-                        await saveRemoteUserDataNow(projectId);
-                        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-                        message.success(merged.added ? `已保存 ${children.length} 张处理图片，原图保留` : "处理结果已在画布中，已为你选中");
-                    },
-                );
-            } catch (error) {
-                if (!controller.signal.aborted && !isGenerationCanceled(error)) message.error(error instanceof Error ? `${error.message}；已提交的任务可在任务中心继续查看` : "图片处理失败，请到任务中心查看后重试");
-            } finally {
-                message.destroy(progressKey);
-                if (imageOperationController.current === controller) imageOperationController.current = null;
-            }
-        },
-        [connectionsRef, message, nodesRef, projectId, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
-    );
-
     const cropImageNode = useCallback(
         async (node: CanvasNodeData, crop: CanvasImageCropRect) => {
-            await processImageNode(node, { operation: "crop", crop });
+            if (!node.metadata?.content) return;
+            let releaseSource = () => {};
+            try {
+                const source = await resolveProcessableImageSource(node);
+                releaseSource = source.release;
+                const cropped = await cropDataUrl(source.url, crop);
+                const image = await uploadImage(cropped);
+                const size = fitImageNodeSize(image.width, image.height);
+                const childId = nanoid();
+                const child: CanvasNodeData = {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: translate("canvasPage.mediaTools.titleCrop", { title: node.title || translate("canvasPage.common.image") }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: size.width,
+                    height: size.height,
+                    metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt },
+                };
+                setNodes((current) => [...current, child]);
+                setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+                setSelectedNodeIds(new Set([childId]));
+                setDialogNodeId(childId);
+                setCropNodeId(null);
+                await persistMediaNodes([child]);
+            } catch (error) {
+                message.error(error instanceof Error ? translate("canvasPage.mediaTools.cropFailedWithReason", { error: error.message }) : translate("canvasPage.mediaTools.cropFailed"));
+            } finally {
+                releaseSource();
+            }
         },
-        [processImageNode],
+        [message, persistMediaNodes, setConnections, setDialogNodeId, setNodes, setSelectedNodeIds],
     );
 
     const saveAnnotatedImageNode = useCallback(
@@ -541,11 +511,7 @@ export function useCanvasMediaTools({
                               : translate("canvasPage.mediaTools.audioExtracted"),
                     );
                 } catch (assetError) {
-                    progress.done(
-                        translate("canvasPage.mediaTools.audioAssetWriteFailed", {
-                            error: assetError instanceof Error ? assetError.message : translate("canvasPage.common.unknownError"),
-                        }),
-                    );
+                    progress.done(translate("canvasPage.mediaTools.audioAssetWriteFailed", { error: assetError instanceof Error ? assetError.message : translate("canvasPage.common.unknownError") }));
                 }
             } catch (error) {
                 const details = error instanceof Error ? error.message : translate("canvasPage.mediaTools.audioExtractFailed");
@@ -556,17 +522,16 @@ export function useCanvasMediaTools({
         [domainProjectId, message, projectId, setConnections, setSelectedConnectionId, setSelectedNodeIds, setNodes, startUploadStatus],
     );
 
-    // 按段截取视频：默认只创建片段节点；用户明确选择时再附带创建待生成节点，生成任务仍由用户手动发起。
+    // 仅准备一个生成参考范围及其待生成节点，不承载手工多段剪辑。
     const runTrimVideoSegments = useCallback(
         async (node: CanvasNodeData, params: CanvasVideoSegmentParams) => {
             const segments = params.segments || [];
-            if (!segments.length) {
-                message.warning(translate("canvasPage.mediaTools.addClipSegment"));
+            if (segments.length !== 1) {
+                message.warning("请选择一个参考片段");
                 return;
             }
-            const createsGenerationNodes = params.action === "create-generation-nodes";
-            const generationConfig = createsGenerationNodes ? buildGenerationConfig(effectiveConfig, node, "video") : null;
-            const selectedConfig = generationConfig ? { ...generationConfig, model: params.model || generationConfig.model } : null;
+            const generationConfig = buildGenerationConfig(effectiveConfig, node, "video");
+            const selectedConfig = { ...generationConfig, model: params.model || generationConfig.model };
             if (selectedConfig) {
                 const batchError = validateVideoSegmentBatch(selectedConfig, segments, params.operation);
                 if (batchError) {
@@ -609,40 +574,22 @@ export function useCanvasMediaTools({
                         const segmentNode: CanvasNodeData = {
                             id: segmentId,
                             type: CanvasNodeType.Video,
-                            title: translate("canvasPage.mediaTools.titleClip", {
-                                title: sourceNode?.title || node.title || translate("canvasPage.common.video"),
-                                index: index + 1,
-                            }),
+                            title: translate("canvasPage.mediaTools.titleClip", { title: sourceNode?.title || node.title || translate("canvasPage.common.video"), index: index + 1 }),
                             position: { x: baseX, y: baseY + index * (Math.max(size.height, spec.height) + 24) },
                             width: size.width,
                             height: size.height,
-                            metadata: {
-                                ...videoMetadata(uploaded),
-                                prompt: `从「${sourceNode?.title || node.title || "视频"}」截取的片段 ${index + 1}`,
-                                status: NODE_STATUS_SUCCESS,
-                            },
+                            metadata: { ...videoMetadata(uploaded), prompt: `从「${sourceNode?.title || node.title || "视频"}」截取的片段 ${index + 1}`, status: NODE_STATUS_SUCCESS },
                         };
                         const targetNode: CanvasNodeData | undefined =
                             selectedConfig && generationConfig
                                 ? {
                                       id: nanoid(),
                                       type: CanvasNodeType.Video,
-                                      title: translate("canvasPage.mediaTools.titlePendingClip", {
-                                          title: sourceNode?.title || node.title || translate("canvasPage.common.video"),
-                                          index: index + 1,
-                                      }),
+                                      title: translate("canvasPage.mediaTools.titlePendingClip", { title: sourceNode?.title || node.title || translate("canvasPage.common.video"), index: index + 1 }),
                                       position: { x: segmentNode.position.x + size.width + 96, y: segmentNode.position.y + (size.height - spec.height) / 2 },
                                       width: spec.width,
                                       height: spec.height,
-                                      metadata: {
-                                          prompt: effectivePrompt,
-                                          status: "idle",
-                                          generationMode: "video",
-                                          model: selectedConfig.model,
-                                          videoEditOperation: params.operation,
-                                          seconds: generationConfig.videoSeconds,
-                                          size: generationConfig.size,
-                                      },
+                                      metadata: { prompt: effectivePrompt, status: "idle", generationMode: "video", model: selectedConfig.model, videoEditOperation: params.operation, seconds: generationConfig.videoSeconds, size: generationConfig.size },
                                   }
                                 : undefined;
                         prepared.push({ segmentNode, targetNode });
@@ -667,22 +614,11 @@ export function useCanvasMediaTools({
                 selectedNodeIdsRef.current = selection;
                 setSelectedNodeIds(selection);
                 setSelectedConnectionId(null);
-                progress.done(
-                    translate(targetNodes.length ? "canvasPage.mediaTools.clipsCreatedWithTargets" : "canvasPage.mediaTools.clipsCreated", {
-                        done: prepared.length,
-                        total: segments.length,
-                    }),
-                );
+                progress.done(translate(targetNodes.length ? "canvasPage.mediaTools.clipsCreatedWithTargets" : "canvasPage.mediaTools.clipsCreated", { done: prepared.length, total: segments.length }));
                 segmentNodes.forEach((segmentNode) => {
                     void ensureCanvasNodeAsset({ canvasId: projectId, domainProjectId, node: segmentNode, source: "canvas-manual" })
                         .then((result) => setNodes((current) => current.map((item) => (item.id === segmentNode.id ? { ...item, metadata: { ...item.metadata, assetId: result.assetId } } : item))))
-                        .catch((assetError) =>
-                            message.warning(
-                                translate("canvasPage.mediaTools.clipAssetWriteFailed", {
-                                    error: assetError instanceof Error ? assetError.message : translate("canvasPage.common.unknownError"),
-                                }),
-                            ),
-                        );
+                        .catch((assetError) => message.warning(translate("canvasPage.mediaTools.clipAssetWriteFailed", { error: assetError instanceof Error ? assetError.message : translate("canvasPage.common.unknownError") })));
                 });
                 if (failedSegments.length) message.warning(translate("canvasPage.mediaTools.clipsPartialFailed", { failed: failedSegments.length, done: prepared.length }));
             } catch (error) {
@@ -697,7 +633,7 @@ export function useCanvasMediaTools({
     const handleSegmentConfirm = useCallback(
         async (node: CanvasNodeData, params: CanvasVideoSegmentParams) => {
             if (segmentRunningRef.current || !node.metadata?.content) return;
-            if (params.mode === "video" && params.action === "create-generation-nodes") {
+            if (params.mode === "video") {
                 const generationConfig = buildGenerationConfig(effectiveConfig, node, "video");
                 const selectedConfig = { ...generationConfig, model: params.model || generationConfig.model };
                 const batchError = validateVideoSegmentBatch(selectedConfig, params.segments || [], params.operation);
@@ -720,76 +656,6 @@ export function useCanvasMediaTools({
         },
         [effectiveConfig, message, runExtractVideoAudio, runTrimVideoSegments],
     );
-
-    const mergeVideosByIds = useCallback(
-        async (videoNodeIds: string[]) => {
-            if (mergeVideoRunningRef.current) return;
-            const requestedIds = new Set(videoNodeIds);
-            const videos = nodesRef.current
-                .filter((node) => requestedIds.has(node.id) && node.type === CanvasNodeType.Video && Boolean(node.metadata?.content))
-                .sort((left, right) => {
-                    const leftShot = left.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER;
-                    const rightShot = right.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER;
-                    return leftShot - rightShot || left.position.y - right.position.y || left.position.x - right.position.x;
-                });
-            if (videos.length < 2) {
-                message.warning(translate("canvasPage.mediaTools.selectTwoVideos"));
-                return;
-            }
-            mergeVideoRunningRef.current = true;
-            setMergeVideoProgress({ phase: "reading", progress: 0 });
-            try {
-                const blob = await mergeVideos(
-                    videos.map((node) => ({ id: node.id, url: node.metadata?.content, storageKey: node.metadata?.storageKey })),
-                    setMergeVideoProgress,
-                );
-                setMergeVideoProgress({ phase: "encoding", progress: 98 });
-                const uploaded = await storeGeneratedVideo({ blob });
-                const size = fitNodeSize(uploaded.width || 1280, uploaded.height || 720, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
-                const left = Math.max(...videos.map((node) => node.position.x + node.width)) + 120;
-                const top = Math.min(...videos.map((node) => node.position.y));
-                const mergedNode = createCanvasNode(
-                    CanvasNodeType.Video,
-                    { x: left + size.width / 2, y: top + size.height / 2 },
-                    {
-                        ...videoMetadata(uploaded),
-                        prompt: `按选中顺序合并 ${videos.length} 段视频`,
-                        workflowKind: "final",
-                        workflowTitle: translate("canvasPage.mediaTools.mergeFinalTitle"),
-                        videoEditOperation: "concat",
-                        status: NODE_STATUS_SUCCESS,
-                    },
-                );
-                mergedNode.title = translate("canvasPage.mediaTools.titleMerged", { count: videos.length });
-                mergedNode.width = size.width;
-                mergedNode.height = size.height;
-                mergedNode.position = { x: left, y: top };
-                const links = videos.map((node) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: mergedNode.id }));
-                const nextNodes = [...nodesRef.current, mergedNode];
-                const nextConnections = [...connectionsRef.current, ...links];
-                nodesRef.current = nextNodes;
-                connectionsRef.current = nextConnections;
-                setNodes(nextNodes);
-                setConnections(nextConnections);
-                const selection = new Set([mergedNode.id]);
-                selectedNodeIdsRef.current = selection;
-                setSelectedNodeIds(selection);
-                setSelectedConnectionId(null);
-                setDialogNodeId(null);
-                await persistMediaNodes([mergedNode]);
-                setMergeVideoProgress({ phase: "encoding", progress: 100 });
-                message.success(translate("canvasPage.mediaTools.mergedVideos", { count: videos.length }));
-            } catch (error) {
-                message.error(error instanceof Error ? error.message : translate("canvasPage.mediaTools.mergeFailed"));
-            } finally {
-                mergeVideoRunningRef.current = false;
-                window.setTimeout(() => setMergeVideoProgress(null), 700);
-            }
-        },
-        [connectionsRef, message, nodesRef, persistMediaNodes, selectedNodeIdsRef, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
-    );
-
-    const mergeSelectedVideos = useCallback(() => mergeVideosByIds(Array.from(selectedNodeIdsRef.current)), [mergeVideosByIds, selectedNodeIdsRef]);
 
     const openPanoramaConfig = useCallback((node: CanvasNodeData) => {
         setPanoramaConfigNodeId(node.id);
@@ -858,9 +724,48 @@ export function useCanvasMediaTools({
 
     const splitImageNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageSplitParams) => {
-            if (isValidGridSplit(params)) await processImageNode(node, { operation: "split", split: params });
+            if (!node.metadata?.content || !isValidGridSplit(params)) return;
+            let releaseSource = () => {};
+            try {
+                const source = await resolveProcessableImageSource(node);
+                releaseSource = source.release;
+                const pieces = await splitDataUrl(source.url, params);
+                const sizedPieces = await Promise.all(
+                    pieces.map(async (piece) => {
+                        const image = await uploadImage(piece.dataUrl);
+                        return { piece, image, size: fitImageNodeSize(image.width, image.height) };
+                    }),
+                );
+                const positions = layoutGridSplitCells(
+                    { x: node.position.x + node.width + 96, y: node.position.y },
+                    sizedPieces.map(({ piece, size }) => ({ row: piece.row, column: piece.column, width: size.width, height: size.height })),
+                );
+                const childNodes = sizedPieces.map(
+                    ({ piece, image, size }, index) =>
+                        ({
+                            id: nanoid(),
+                            type: CanvasNodeType.Image,
+                            title: translate("canvasPage.mediaTools.titleGridPiece", { title: node.title || translate("canvasPage.common.image"), row: piece.row + 1, column: piece.column + 1 }),
+                            position: positions[index] || { x: node.position.x + node.width + 96, y: node.position.y },
+                            width: size.width,
+                            height: size.height,
+                            metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt, manualSize: true },
+                        }) satisfies CanvasNodeData,
+                );
+                setNodes((current) => [...current, ...childNodes]);
+                setConnections((current) => [...current, ...childNodes.map((child) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: child.id }))]);
+                setSelectedNodeIds(new Set(childNodes.map((child) => child.id)));
+                setSelectedConnectionId(null);
+                setDialogNodeId(null);
+                await persistMediaNodes(childNodes);
+                message.success(translate("canvasPage.mediaTools.splitDone", { count: childNodes.length }));
+            } catch (error) {
+                message.error(error instanceof Error ? translate("canvasPage.mediaTools.splitFailedWithReason", { error: error.message }) : translate("canvasPage.mediaTools.splitFailed"));
+            } finally {
+                releaseSource();
+            }
         },
-        [processImageNode],
+        [message, persistMediaNodes, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     const regionEditImageNode = useCallback(
@@ -900,13 +805,7 @@ export function useCanvasMediaTools({
                 return;
             }
             const userPrompt = payload.prompt.trim();
-            const prompt = buildRegionEditPrompt({
-                prompt: userPrompt,
-                regions: payload.regions,
-                size: payload.size,
-                annotatedReference: useAnnotatedReference,
-                mask: useMask,
-            });
+            const prompt = buildRegionEditPrompt({ prompt: userPrompt, regions: payload.regions, size: payload.size, annotatedReference: useAnnotatedReference, mask: useMask });
             const source = nodeReferenceImage(node);
             if (!source) return;
             const annotatedReference = { id: `${node.id}-regions`, name: "regions.jpg", type: "image/jpeg", dataUrl: payload.annotatedDataUrl };
@@ -945,10 +844,7 @@ export function useCanvasMediaTools({
             const childNodes: CanvasNodeData[] = childIds.map((id, index) => ({
                 id,
                 type: CanvasNodeType.Image,
-                title: translate("canvasPage.mediaTools.titleIndexed", {
-                    title: userPrompt.slice(0, 28) || translate("canvasPage.mediaTools.regionEditResult"),
-                    index: index + 1,
-                }),
+                title: translate("canvasPage.mediaTools.titleIndexed", { title: userPrompt.slice(0, 28) || translate("canvasPage.mediaTools.regionEditResult"), index: index + 1 }),
                 position: imageGenerationChildPosition(rootNode.position, rootNode.width, imageSize, index),
                 width: node.width,
                 height: node.height,
@@ -984,13 +880,7 @@ export function useCanvasMediaTools({
                                     referenceImages,
                                     mask,
                                     signal: controller.signal,
-                                    metadata: {
-                                        sourceNodeId: node.id,
-                                        edit: "region",
-                                        regionCount: payload.regions.length,
-                                        annotationReference: useAnnotatedReference || undefined,
-                                        ...styleMetadata,
-                                    },
+                                    metadata: { sourceNodeId: node.id, edit: "region", regionCount: payload.regions.length, annotationReference: useAnnotatedReference || undefined, ...styleMetadata },
                                 },
                                 {
                                     bindTask: (task) => {
@@ -1064,6 +954,69 @@ export function useCanvasMediaTools({
             setSelectedNodeIds,
             startGenerationRequest,
         ],
+    );
+
+    const processImageNode = useCallback(
+        async (node: CanvasNodeData, recipe: ImageOperationRecipe) => {
+            if (!node.metadata?.content) return;
+            if (imageOperationController.current) {
+                message.info("正在处理图片，可在任务中心查看进度");
+                return;
+            }
+            const controller = new AbortController();
+            imageOperationController.current = controller;
+            const progressKey = `image-operation:${projectId}:${node.id}`;
+            try {
+                await runCanvasImageOperation(
+                    {
+                        projectId,
+                        node,
+                        recipe,
+                        signal: controller.signal,
+                        onTask: (task) => {
+                            void message.loading({ key: progressKey, content: task.stage || "图片处理中，可在任务中心查看", duration: 0 });
+                        },
+                    },
+                    async (task, result, signal) => {
+                        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                        const source = nodesRef.current.find((item) => item.id === node.id);
+                        if (!source) throw new Error("源图片已删除，处理结果已保留在素材库");
+                        const children = imageOperationNodes(task, result, source, nodesRef.current);
+                        const merged = mergeImageOperationNodes(nodesRef.current, connectionsRef.current, source.id, children);
+                        if (merged.added) {
+                            const saved = await persistCanvasGenerationEffect({
+                                projectId,
+                                effectKey: `image-operation:${task.id}:adopt`,
+                                previousNodes: nodesRef.current,
+                                nodes: merged.nodes,
+                                previousConnections: connectionsRef.current,
+                                connections: merged.connections,
+                                signal,
+                            });
+                            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                            setNodes(saved.nodes);
+                            setConnections(saved.connections);
+                        }
+                        setSelectedNodeIds(new Set(children.map((child) => child.id)));
+                        setSelectedConnectionId(null);
+                        setDialogNodeId(null);
+                        setCropNodeId(null);
+                        setSplitNodeId(null);
+                        setUpscaleNodeId(null);
+                        setMaskEditNodeId(null);
+                        await saveRemoteUserDataNow(projectId);
+                        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                        message.success(merged.added ? `已保存 ${children.length} 张处理图片，原图保留` : "处理结果已在画布中，已为你选中");
+                    },
+                );
+            } catch (error) {
+                if (!controller.signal.aborted && !isGenerationCanceled(error)) message.error(error instanceof Error ? `${error.message}；已提交的任务可在任务中心继续查看` : "图片处理失败，请到任务中心查看后重试");
+            } finally {
+                message.destroy(progressKey);
+                if (imageOperationController.current === controller) imageOperationController.current = null;
+            }
+        },
+        [connectionsRef, message, nodesRef, projectId, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     const maskEditImageNode = useCallback(
@@ -1285,18 +1238,9 @@ export function useCanvasMediaTools({
     const editImageNode = useCallback(
         async (node: CanvasNodeData, payload: CanvasImageEditPayload) => {
             if (!node.metadata?.content || !payload.prompt.trim()) return;
-            const baseGenerationConfig = {
-                ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)),
-                count: "1",
-            };
+            const baseGenerationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)), count: "1" };
             const selectedModel = payload.generationConfig?.model || payload.generationConfig?.imageModel || baseGenerationConfig.model;
-            const generationConfig = {
-                ...baseGenerationConfig,
-                ...payload.generationConfig,
-                model: selectedModel,
-                imageModel: payload.generationConfig?.imageModel || selectedModel,
-                count: "1",
-            };
+            const generationConfig = { ...baseGenerationConfig, ...payload.generationConfig, model: selectedModel, imageModel: payload.generationConfig?.imageModel || selectedModel, count: "1" };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 navigateToSettings({ continueCreation: true });
                 return;
@@ -1311,23 +1255,19 @@ export function useCanvasMediaTools({
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
             setImageEditNodeId(null);
             setRunningNodeId(childId);
-            const child: CanvasNodeData = {
-                id: childId,
-                type: CanvasNodeType.Image,
-                title: payload.prompt.trim().slice(0, 32) || translate("canvasPage.mediaTools.imageEditResult"),
-                position: { x: node.position.x + node.width + 96, y: node.position.y },
-                width: imageSpec.width,
-                height: imageSpec.height,
-                metadata: {
-                    ...canvasGenerationPromptMetadata(payload.prompt.trim(), prompt),
-                    status: NODE_STATUS_LOADING,
-                    ...generationMetadata,
-                    ...styleMetadata,
+            setNodes((current) => [
+                ...current,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: payload.prompt.trim().slice(0, 32) || translate("canvasPage.mediaTools.imageEditResult"),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: imageSpec.width,
+                    height: imageSpec.height,
+                    metadata: { ...canvasGenerationPromptMetadata(payload.prompt.trim(), prompt), status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
                 },
-            };
-            const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: childId };
-            setNodes((current) => [...current, child]);
-            setConnections((current) => [...current, connection]);
+            ]);
+            setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             setDialogNodeId(childId);
@@ -1335,16 +1275,7 @@ export function useCanvasMediaTools({
             let taskId: string | undefined;
             try {
                 await runCanvasGenerationTaskToConsumer(
-                    canvasImageEditSubmission({
-                        projectId,
-                        target: child,
-                        connections: [connection],
-                        prompt,
-                        config: generationConfig,
-                        referenceImages: [source],
-                        signal: controller.signal,
-                        metadata: { sourceNodeId: node.id, edit: "text", ...styleMetadata },
-                    }),
+                    { projectId, nodeId: childId, mode: "image", prompt, config: generationConfig, referenceImages: [source], signal: controller.signal, metadata: { sourceNodeId: node.id, edit: "text", ...styleMetadata } },
                     {
                         bindTask: (task) => {
                             taskId = task.id;
@@ -1357,7 +1288,7 @@ export function useCanvasMediaTools({
                 if (!controller.signal.aborted && !isGenerationCanceled(error)) {
                     const details = generationErrorMessage(error);
                     message.error(details);
-                    if (!isCanvasGenerationDurableAckError(error) && !(error instanceof TaskAdmissionUnconfirmedError))
+                    if (!isCanvasGenerationDurableAckError(error))
                         setNodes((current) => current.map((item) => (item.id === childId && item.metadata?.taskId === taskId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
                 }
             } finally {
@@ -1466,38 +1397,30 @@ export function useCanvasMediaTools({
         async (node: CanvasNodeData, payload: CanvasImageAnnotationPayload) => {
             const source = nodeReferenceImage(node);
             if (!source) return;
-            const generationConfig = {
-                ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)),
-                count: "1",
-            };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)), count: "1" };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 navigateToSettings({ continueCreation: true });
                 return;
             }
-            const maxReferences = modelCapabilityConfigFor(generationConfig, generationConfig.model).image?.references.maxImages || 0;
-            const { references, prompt } = annotationGeneration(source, payload, maxReferences);
+            const annotatedReference = { id: `${node.id}-annotation`, name: "annotation.png", type: "image/png", dataUrl: payload.annotatedDataUrl };
+            const prompt = "根据第二张参考图中的彩色标注，只修改被标记的区域；第一张图是原图，保持未标记区域、构图、主体和细节完全不变。标注线和标记本身不要出现在最终图片中。请完成自然、无缝的图片编辑。";
             const childId = nanoid();
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, references);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source, annotatedReference]);
             setAnnotationEditNodeId(null);
             setRunningNodeId(childId);
-            const child: CanvasNodeData = {
-                id: childId,
-                type: CanvasNodeType.Image,
-                title: translate("canvasPage.mediaTools.titleAnnotationEdit", { title: node.title || translate("canvasPage.common.image") }),
-                position: { x: node.position.x + node.width + 96, y: node.position.y },
-                width: node.width,
-                height: node.height,
-                metadata: {
-                    ...canvasGenerationPromptMetadata(payload.prompt.trim(), prompt),
-                    status: NODE_STATUS_LOADING,
-                    pluginId: "image-tools",
-                    pluginNodeId: "annotation-edit",
-                    ...generationMetadata,
+            setNodes((current) => [
+                ...current,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: translate("canvasPage.mediaTools.titleAnnotationEdit", { title: node.title || translate("canvasPage.common.image") }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: node.width,
+                    height: node.height,
+                    metadata: { ...canvasGenerationPromptMetadata("标注编辑", prompt), status: NODE_STATUS_LOADING, pluginId: "image-tools", pluginNodeId: "annotation-edit", ...generationMetadata },
                 },
-            };
-            const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: childId };
-            setNodes((current) => [...current, child]);
-            setConnections((current) => [...current, connection]);
+            ]);
+            setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             setDialogNodeId(childId);
@@ -1505,21 +1428,16 @@ export function useCanvasMediaTools({
             let taskId: string | undefined;
             try {
                 await runCanvasGenerationTaskToConsumer(
-                    canvasImageEditSubmission({
+                    {
                         projectId,
-                        target: child,
-                        connections: [connection],
+                        nodeId: childId,
+                        mode: "image",
                         prompt,
                         config: generationConfig,
-                        referenceImages: references,
+                        referenceImages: [source, annotatedReference],
                         signal: controller.signal,
-                        metadata: {
-                            sourceNodeId: node.id,
-                            sourceResourceId: resourceIdFromStorageKey(node.metadata?.storageKey),
-                            edit: "annotation",
-                            annotationReference: true,
-                        },
-                    }),
+                        metadata: { sourceNodeId: node.id, edit: "annotation", annotationReference: true },
+                    },
                     {
                         bindTask: (task) => {
                             taskId = task.id;
@@ -1532,7 +1450,7 @@ export function useCanvasMediaTools({
                 if (!controller.signal.aborted && !isGenerationCanceled(error)) {
                     const details = generationErrorMessage(error);
                     message.error(details);
-                    if (!isCanvasGenerationDurableAckError(error) && !(error instanceof TaskAdmissionUnconfirmedError))
+                    if (!isCanvasGenerationDurableAckError(error))
                         setNodes((current) => current.map((item) => (item.id === childId && item.metadata?.taskId === taskId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
                 }
             } finally {
@@ -1568,55 +1486,32 @@ export function useCanvasMediaTools({
             const source = nodeReferenceImage(node);
             if (!source) throw new Error(translate("canvasPage.mediaTools.emptySourcePlanLayers"));
             if (options?.history) {
-                const plan = await readImageLayerPlanningHistory(projectId, node.id, node.metadata?.storageKey, signal, options?.purpose);
-                return calibrateImageLayerPlan(source, plan);
+                const plan = await readImageLayerPlanningHistory(projectId, node.id, node.metadata?.storageKey, signal);
+                return calibrateImageLayerPlan(source, applyImageLayerPlanningPurpose(plan, options?.purpose || "recompose"));
             }
             const config = { ...effectiveConfig, model, textModel: model, taskWorkflowProvider: "model" as const };
             const error = imageLayerPlannerError(config, model);
             if (error) throw new Error(error);
             if (!isAiConfigReady(config, model)) throw new Error(translate("canvasPage.mediaTools.planModelNoChannel"));
-            const resourceId = resourceIdFromStorageKey(source.storageKey || "");
-            if (!resourceId) throw new Error("原图尚未保存完成，请等待保存后再识图规划");
-            const probe = await readImageAlphaBounds(resourceId, signal);
-            const purpose = options?.purpose || "recompose";
+            const { reference, sourceSize } = await prepareImageLayerPlanningReference(source, options?.input || "preview", signal);
+            const referenceSize = { width: reference.width!, height: reference.height! };
             let taskId: string | undefined;
             const result = await runBackendCanvasGenerationTask({
                 projectId,
                 nodeId: `${node.id}-layer-plan-${nanoid()}`,
                 mode: "text",
-                prompt: `识图拆层规划：${prompt}`,
+                prompt: imageLayerPlanningPrompt(prompt, referenceSize, options?.purpose),
                 config,
-                referenceImages: [source],
+                referenceImages: [reference],
                 signal,
-                metadata: {
-                    edit: "layer-planning",
-                    nativeLayerPlanning: {
-                        version: 1,
-                        sourceNodeId: node.id,
-                        resourceId,
-                        expectedSourceSha256: probe.source.sha256,
-                        instructions: prompt,
-                        purpose,
-                        input: options?.input || "preview",
-                        maxCredits: options?.maxCredits ?? 0,
-                    },
-                },
+                metadata: { sourceNodeId: node.id, sourceStorageKey: source.storageKey, sourceSize, planningReferenceSize: referenceSize, edit: "layer-planning" },
                 onTaskCreated: (task) => {
                     taskId = task.id;
                 },
             });
-            const plan = {
-                ...readNativeImageLayerPlan(result.imageLayerPlanning, {
-                    taskId,
-                    sourceNodeId: node.id,
-                    storageKey: source.storageKey,
-                    sha256: probe.source.sha256,
-                    purpose,
-                }),
-                model,
-            };
+            const plan = { ...parseImageLayerPlan(result.text || "", referenceSize), model, taskId };
             if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-            return calibrateImageLayerPlan(source, plan);
+            return calibrateImageLayerPlan(source, applyImageLayerPlanningPurpose(plan, options?.purpose || "recompose"));
         },
         [effectiveConfig, isAiConfigReady, projectId],
     );
@@ -2238,18 +2133,43 @@ export function useCanvasMediaTools({
 
     const upscaleImageNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageUpscaleParams) => {
-            await processImageNode(node, { operation: "resize", resize: params });
+            if (!node.metadata?.content) return;
+            setUpscaleNodeId(null);
+            let releaseSource = () => {};
+            try {
+                const source = await resolveProcessableImageSource(node);
+                releaseSource = source.release;
+                const upscaled = await upscaleDataUrl(source.url, params);
+                const image = await uploadImage(upscaled);
+                const size = fitImageNodeSize(image.width, image.height);
+                const childId = nanoid();
+                const child: CanvasNodeData = {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: translate("canvasPage.mediaTools.titleUpscale", { title: node.title || translate("canvasPage.common.image") }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: size.width,
+                    height: size.height,
+                    metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt },
+                };
+                setNodes((current) => [...current, child]);
+                setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+                setSelectedNodeIds(new Set([childId]));
+                setDialogNodeId(childId);
+                await persistMediaNodes([child]);
+            } catch (error) {
+                message.error(error instanceof Error ? translate("canvasPage.mediaTools.upscaleFailedWithReason", { error: error.message }) : translate("canvasPage.mediaTools.upscaleFailed"));
+            } finally {
+                releaseSource();
+            }
         },
-        [processImageNode],
+        [message, persistMediaNodes, setConnections, setDialogNodeId, setNodes, setSelectedNodeIds],
     );
 
     const generateAngleNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageAngleParams) => {
             if (!node.metadata?.content) return;
-            const generationConfig = {
-                ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)),
-                count: "1",
-            };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)), count: "1" };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 navigateToSettings({ continueCreation: true });
                 return;
@@ -2266,60 +2186,59 @@ export function useCanvasMediaTools({
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
             setAngleNodeId(null);
             setRunningNodeId(childId);
-            const child: CanvasNodeData = {
-                id: childId,
-                type: CanvasNodeType.Image,
-                title,
-                position: { x: node.position.x + node.width + 96, y: node.position.y },
-                width: imageSpec.width,
-                height: imageSpec.height,
-                metadata: { prompt: effectivePrompt, status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
-            };
-            const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: childId };
-            setNodes((current) => [...current, child]);
-            setConnections((current) => [...current, connection]);
+            setNodes((current) => [
+                ...current,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title,
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: imageSpec.width,
+                    height: imageSpec.height,
+                    metadata: { prompt: effectivePrompt, status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
+                },
+            ]);
+            setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(childId);
             const controller = startGenerationRequest(childId, node.id, childId);
-            let taskId: string | undefined;
             try {
-                await runCanvasGenerationTaskToConsumer(
-                    canvasImageEditSubmission({
-                        projectId,
-                        target: child,
-                        connections: [connection],
-                        prompt: effectivePrompt,
-                        config: generationConfig,
-                        referenceImages: [source],
-                        signal: controller.signal,
-                        metadata: { sourceNodeId: node.id, edit: "angle", ...styleMetadata },
-                    }),
-                    {
-                        bindTask: (task) => {
-                            taskId = task.id;
-                            bindGenerationTask(childId, task);
-                        },
-                        consumeTask: (task) => applyGenerationTaskResult(childId, task),
-                    },
-                );
+                const result = await runBackendCanvasGenerationTask({
+                    projectId,
+                    nodeId: childId,
+                    mode: "image",
+                    prompt: effectivePrompt,
+                    config: generationConfig,
+                    referenceImages: [source],
+                    signal: controller.signal,
+                    metadata: { sourceNodeId: node.id, edit: "angle", ...styleMetadata },
+                    onTaskCreated: (task) => bindGenerationTask(childId, task),
+                });
+                const image = result.images?.[0];
+                if (!image?.dataUrl) throw new Error(translate("canvasPage.mediaTools.noImageReturned"));
+                const uploaded = await uploadImage(image.dataUrl);
+                const size = fitImageNodeSize(uploaded.width, uploaded.height);
+                const currentNode = nodesRef.current.find((item) => item.id === childId);
+                if (!currentNode) throw new Error(translate("canvasPage.mediaTools.angleNodeDeleted"));
+                const finalizedNode = { ...currentNode, ...preserveImageNodeSize(currentNode, size), metadata: commitProducedModel({ ...currentNode.metadata, ...imageMetadata(uploaded), prompt: effectivePrompt, ...generationMetadata }) };
+                setNodes((current) => current.map((item) => (item.id === childId ? finalizedNode : item)));
+                await persistMediaNodes([finalizedNode]);
             } catch (error) {
-                if (controller.signal.aborted || isGenerationCanceled(error)) return;
+                if (isGenerationCanceled(error)) return;
                 const details = generationErrorMessage(error);
-                message.error(details);
-                if (!isCanvasGenerationDurableAckError(error) && !(error instanceof TaskAdmissionUnconfirmedError))
-                    setNodes((current) => current.map((item) => (item.id === childId && item.metadata?.taskId === taskId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
+                setNodes((current) => current.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
             } finally {
                 finishGenerationRequest(childId, controller);
                 setRunningNodeId(null);
             }
         },
         [
-            applyGenerationTaskResult,
             bindGenerationTask,
             effectiveConfig,
             finishGenerationRequest,
             isAiConfigReady,
-            message,
+            nodesRef,
+            persistMediaNodes,
             projectId,
             resolveImageEditStyle,
             setConnections,
@@ -2352,10 +2271,7 @@ export function useCanvasMediaTools({
     const generateLightingNode = useCallback(
         (node: CanvasNodeData, options: CanvasImageLightingOptions, prompt: string) => {
             if (!node.metadata?.content) return;
-            const generationConfig = {
-                ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)),
-                count: "1",
-            };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image", undefined, false, canvasImageNodeDimensions(node)), count: "1" };
             const childId = nanoid();
             const imageSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
             const title = buildLightingLabel(options);
@@ -2392,39 +2308,21 @@ export function useCanvasMediaTools({
         async (node: CanvasNodeData, payload: CanvasImageEmotionPayload) => {
             if (!node.metadata?.content) return;
             const baseConfig = buildGenerationConfig(effectiveConfig, node, "image");
-            const providerSize = imageLayerOutputSize(baseConfig, baseConfig.model, payload.editRegion);
-            if (!providerSize) {
-                message.error("当前模型不能保持人脸裁切比例，请选择支持该画幅的图片模型");
-                return;
-            }
-            const generationConfig = { ...baseConfig, count: "1", size: providerSize };
+            // 是否可用、发不发蒙版、尺寸怎么写都看模型能力声明，不再限定 OpenAI Images 协议。
+            const imageProfile = modelCapabilityConfigFor(baseConfig, baseConfig.model).image!;
+            const providerSize = emotionGenerationSizeFor(imageProfile.size, payload.editRegion);
+            const generationConfig = { ...baseConfig, count: "1", size: providerSize, quality: !baseConfig.quality || baseConfig.quality === "auto" ? "high" : baseConfig.quality };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 navigateToSettings({ continueCreation: true });
                 return;
             }
-            const imageProfile = modelCapabilityConfigFor(generationConfig, generationConfig.model).image;
-            if (!imageProfile || imageProfile.references.maxImages < 1) {
-                message.error("表情修改需要支持参考图片的模型");
+            if (!supportsEmotionEdit(imageProfile.references)) {
+                message.error(translate("canvasPage.mediaTools.expressionNeedsReferenceImages"));
                 return;
             }
             const editPlan = resolveEmotionEditPlan(imageProfile.references.maskSupported);
             const source = nodeReferenceImage(node);
             if (!source) return;
-            const resourceId = resourceIdFromStorageKey(source.storageKey);
-            if (!resourceId) {
-                message.error("请等待原图保存完成后再修改表情");
-                return;
-            }
-            const probe = await readImageAlphaBounds(resourceId);
-            if (probe.source.width !== payload.imageWidth || probe.source.height !== payload.imageHeight) throw new Error("原图尺寸已改变，请重新选取目标人脸");
-            const { x, y, width, height } = payload.faceBox;
-            const nativeImageEdit = {
-                version: 1,
-                sourceNodeId: node.id,
-                resourceId,
-                expectedSourceSha256: probe.source.sha256,
-                emotion: { region: payload.editRegion, faceBox: { x, y, width, height } },
-            };
             const editReference = {
                 id: `${node.id}-${payload.presetId}-edit-region`,
                 name: "emotion-edit-region.png",
@@ -2441,12 +2339,8 @@ export function useCanvasMediaTools({
             const styleExecution = resolveImageEditStyle(node, payload.prompt, generationConfig);
             if (!styleExecution) return;
             const { prompt: effectivePrompt, metadata: styleMetadata } = styleExecution;
-            const providerPrompt = emotionReferencePrompt(normalizeEmotionPromptForProvider(effectivePrompt), imageProfile.references.maxImages);
-            const referenceImages = imageProfile.references.maxImages === 1 ? [editReference] : [editReference, characterReference];
-            const generationMetadata = {
-                ...buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages),
-                size: `${payload.imageWidth}x${payload.imageHeight}`,
-            };
+            const providerPrompt = normalizeEmotionPromptForProvider(effectivePrompt);
+            const generationMetadata = { ...buildImageGenerationMetadata("edit", generationConfig, 1, [source]), size: `${payload.imageWidth}x${payload.imageHeight}` };
             const emotionEdit = {
                 sourceNodeId: node.id,
                 characterName: payload.characterName,
@@ -2464,76 +2358,65 @@ export function useCanvasMediaTools({
             if (editPlan.notice) message.info(editPlan.notice);
             setEmotionNodeId(null);
             setRunningNodeId(childId);
-            const target: CanvasNodeData = {
-                id: childId,
-                type: CanvasNodeType.Image,
-                title: `${payload.characterName} · ${payload.label}`,
-                position: findAvailableGenerationGroupPosition(nodesRef.current, { x: node.position.x + node.width + 96, y: node.position.y }, node),
-                width: node.width,
-                height: node.height,
-                metadata: { prompt: providerPrompt, status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata, emotionEdit },
-            };
-            const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: childId };
-            setNodes((current) => [...current, target]);
-            setConnections((current) => [...current, connection]);
+            setNodes((current) => [
+                ...current,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: `${payload.characterName} · ${payload.label}`,
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: node.width,
+                    height: node.height,
+                    metadata: { prompt: providerPrompt, status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata, emotionEdit },
+                },
+            ]);
+            setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             setDialogNodeId(childId);
             const controller = startGenerationRequest(childId, node.id, childId);
-            let taskId: string | undefined;
             try {
-                const mask = emotionProviderMask(editPlan, {
-                    id: `${node.id}-emotion-mask`,
-                    name: "emotion-mask.png",
-                    type: "image/png",
-                    dataUrl: payload.maskDataUrl,
+                const mask = emotionProviderMask(editPlan, { id: `${node.id}-emotion-mask`, name: "emotion-mask.png", type: "image/png", dataUrl: payload.maskDataUrl });
+                const result = await runBackendCanvasGenerationTask({
+                    projectId,
+                    nodeId: childId,
+                    mode: "image",
+                    prompt: providerPrompt,
+                    config: generationConfig,
+                    referenceImages: [editReference, characterReference],
+                    mask,
+                    signal: controller.signal,
+                    metadata: { sourceNodeId: node.id, edit: "emotion", emotionEditMode: editPlan.mode, emotion: emotionEdit, ...styleMetadata },
+                    onTaskCreated: (task) => bindGenerationTask(childId, task),
                 });
-                await runCanvasGenerationTaskToConsumer(
-                    canvasImageEditSubmission({
-                        projectId,
-                        target,
-                        connections: [connection],
-                        prompt: providerPrompt,
-                        config: generationConfig,
-                        referenceImages,
-                        mask,
-                        signal: controller.signal,
-                        metadata: {
-                            sourceNodeId: node.id,
-                            edit: "emotion",
-                            emotionEditMode: editPlan.mode,
-                            emotion: emotionEdit,
-                            ...styleMetadata,
-                            nativeImageEdit,
-                        },
-                    }),
-                    {
-                        bindTask: (task) => {
-                            taskId = task.id;
-                            bindGenerationTask(childId, task);
-                        },
-                        consumeTask: (task) => applyGenerationTaskResult(childId, task),
-                    },
-                );
+                const image = result.images?.[0];
+                if (!image?.dataUrl) throw new Error(translate("canvasPage.mediaTools.noImageReturned"));
+                const composited = await compositeEmotionImage(node.metadata.content, image.dataUrl, payload.editRegion, payload.faceBox);
+                const uploaded = await uploadImage(composited);
+                const size = fitImageNodeSize(uploaded.width, uploaded.height);
+                const currentNode = nodesRef.current.find((item) => item.id === childId);
+                if (!currentNode) throw new Error(translate("canvasPage.mediaTools.expressionNodeDeleted"));
+                const finalizedNode = { ...currentNode, ...preserveImageNodeSize(currentNode, size), metadata: commitProducedModel({ ...currentNode.metadata, ...imageMetadata(uploaded), prompt: providerPrompt, ...generationMetadata, emotionEdit }) };
+                setNodes((current) => current.map((item) => (item.id === childId ? finalizedNode : item)));
+                await persistMediaNodes([finalizedNode]);
             } catch (error) {
                 if (isGenerationCanceled(error)) return;
                 const details = generationErrorMessage(error);
                 message.error(details);
-                if (!isCanvasGenerationDurableAckError(error))
-                    setNodes((current) => current.map((item) => (item.id === childId && (!taskId || item.metadata?.taskId === taskId) ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
+                setNodes((current) => current.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: details } } : item)));
             } finally {
                 finishGenerationRequest(childId, controller);
                 setRunningNodeId(null);
             }
         },
         [
-            applyGenerationTaskResult,
             bindGenerationTask,
             effectiveConfig,
             finishGenerationRequest,
             isAiConfigReady,
             message,
             nodesRef,
+            persistMediaNodes,
             projectId,
             resolveImageEditStyle,
             setConnections,
@@ -2636,59 +2519,55 @@ export function useCanvasMediaTools({
         ],
     );
 
-    const openVideoEnhance = useCallback(
-        (node: CanvasNodeData) => {
+    const openVideoProcessing = useCallback(
+        (node: CanvasNodeData, operation: VideoProcessingOperation) => {
             if (!node.metadata?.storageKey && !node.metadata?.content) {
-                message.warning(translate("canvasPage.mediaTools.emptyVideoEnhance"));
+                message.warning(translate(operation === "depth" ? "canvasPage.mediaTools.emptyVideoDepth" : "canvasPage.mediaTools.emptyVideoEnhance"));
                 return;
             }
-            if (!listVideoEnhanceModels(effectiveConfig).length) {
-                message.warning(translate("canvasPage.mediaTools.noEnhanceModel"));
+            if (!listVideoProcessingModels(effectiveConfig, operation).length) {
+                message.warning(translate(operation === "depth" ? "canvasPage.mediaTools.noDepthModel" : "canvasPage.mediaTools.noEnhanceModel"));
                 return;
             }
             setHoveredNodeId(null);
             setToolbarNodeId(null);
-            setEnhanceDialogNodeId(node.id);
+            setVideoProcessingDialog({ nodeId: node.id, operation });
         },
         [effectiveConfig, message, setHoveredNodeId, setToolbarNodeId],
     );
 
-    // 画质增强：在源节点右侧创建 loading 视频节点并连线，后端任务完成后由统一结果回写填充。
-    const enhanceVideoNode = useCallback(
-        async (node: CanvasNodeData, params: VideoEnhanceParams) => {
-            setEnhanceDialogNodeId(null);
-            const source = videoEnhanceSourceReference(node);
+    // 确认处理后才创建结果节点、连线与任务，统一结果回写保留原视频。
+    const processVideoNode = useCallback(
+        async (node: CanvasNodeData, request: { operation: "enhance"; params: VideoEnhanceParams } | { operation: "depth"; params: VideoDepthParams }) => {
+            setVideoProcessingDialog(null);
+            const { operation, params } = request;
+            const source = videoProcessingSourceReference(node);
             const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Video];
             const childId = nanoid();
-            const videoEnhance = {
-                sourceNodeId: node.id,
-                model: params.model,
-                resolution: params.resolution,
-                fps: params.fps,
-                bitrateLevel: params.bitrateLevel,
-                bitrate: params.bitrate,
-            };
+            const inputOptions = { config: effectiveConfig, source, sourceNodeId: node.id, projectId, nodeId: childId };
+            const input = request.operation === "depth" ? videoDepthTaskInput({ ...inputOptions, params: request.params }) : videoEnhanceTaskInput({ ...inputOptions, params: request.params });
+            const processingMetadata = request.operation === "depth" ? { videoDepth: { sourceNodeId: node.id, ...request.params } } : { videoEnhance: { sourceNodeId: node.id, ...request.params }, vquality: request.params.resolution };
+            const title =
+                request.operation === "depth"
+                    ? translate("canvasPage.mediaTools.titleDepth", { title: node.title || translate("canvasPage.common.video") })
+                    : translate("canvasPage.mediaTools.titleEnhance", { title: node.title || translate("canvasPage.common.video"), resolution: request.params.resolution.toUpperCase() });
             setRunningNodeId(childId);
             setNodes((current) => [
                 ...current,
                 {
                     id: childId,
                     type: CanvasNodeType.Video,
-                    title: translate("canvasPage.mediaTools.titleEnhance", {
-                        title: node.title || translate("canvasPage.common.video"),
-                        resolution: params.resolution.toUpperCase(),
-                    }),
+                    title,
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: spec.width,
                     height: spec.height,
                     metadata: {
-                        prompt: `画质增强（${params.resolution}）`,
+                        prompt: input.prompt,
                         status: NODE_STATUS_LOADING,
                         generationMode: "video",
                         model: params.model,
-                        vquality: params.resolution,
-                        videoEditOperation: VIDEO_ENHANCE_OPERATION,
-                        videoEnhance,
+                        videoEditOperation: operation,
+                        ...processingMetadata,
                         taskCreatedAt: new Date().toISOString(),
                     },
                 },
@@ -2700,15 +2579,7 @@ export function useCanvasMediaTools({
             let taskId: string | undefined;
             try {
                 await runCanvasGenerationTaskToConsumer(
-                    videoEnhanceTaskInput({
-                        config: effectiveConfig,
-                        params,
-                        source,
-                        sourceNodeId: node.id,
-                        projectId,
-                        nodeId: childId,
-                        signal: controller.signal,
-                    }),
+                    { ...input, signal: controller.signal },
                     {
                         bindTask: (task) => {
                             taskId = task.id;
@@ -2737,10 +2608,10 @@ export function useCanvasMediaTools({
         setAudioSeparationSourceId,
         separateAudio,
         audioSeparationModels: audioSeparationModels(effectiveConfig),
-        enhanceDialogNodeId,
-        setEnhanceDialogNodeId,
-        openVideoEnhance,
-        enhanceVideoNode,
+        videoProcessingDialog,
+        setVideoProcessingDialog,
+        openVideoProcessing,
+        processVideoNode,
         angleNodeId,
         lightingNodeId,
         emotionNodeId,
@@ -2771,9 +2642,6 @@ export function useCanvasMediaTools({
         imageEditPreset,
         layerDecompositionNodeId,
         textEditNodeId,
-        mergeSelectedVideos,
-        mergeVideosByIds,
-        mergeVideoProgress,
         saveAnnotatedImageNode,
         segmentDialogMode,
         segmentDialogNodeId,

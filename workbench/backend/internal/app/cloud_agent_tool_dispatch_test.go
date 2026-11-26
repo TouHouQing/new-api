@@ -35,11 +35,12 @@ func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 				t.Errorf("%s must use vision pipeline", name)
 			}
 		case p.Write():
-			if h.Runtime == nil && (h.Write == nil || h.Preview == nil) {
+			if h.Runtime != nil {
+				if !p.AlwaysApprove {
+					t.Errorf("%s runtime mutation must always enter its tested approval pipeline", name)
+				}
+			} else if (h.Write == nil || h.Preview == nil) && (h.PageWrite == nil || h.PagePreview == nil) {
 				t.Errorf("%s requires both execution and approval preview", name)
-			}
-			if h.Runtime != nil && !p.AlwaysApprove {
-				t.Errorf("%s runtime mutation must always enter its tested approval pipeline", name)
 			}
 		default:
 			if h.Read == nil {

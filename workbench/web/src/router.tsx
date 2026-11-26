@@ -1,21 +1,28 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, useLocation } from "react-router";
+import { createBrowserRouter, Navigate, Outlet, redirectDocument, useLocation, type RouteObject } from "react-router";
 import { lazyAdminPage } from "@/pages/admin/admin-page-loader";
 
+import { AuthDialogHost } from "@/components/auth/auth-dialog-host";
 import { RequireAuth } from "@/components/auth/require-auth";
+import { RequireSkillAdmin } from "@/components/auth/require-skill-admin";
 // 功能开关守卫包在页面 Suspense 之外，懒加载会让整个工作区退回全屏加载页；体积很小，直接静态引入。
 import { RequireFeature } from "@/components/auth/require-feature";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
+import { StudioOpening } from "@/pages/projects/studio/studio-opening";
 import { workspaceRoutePages } from "@/lib/workspace-route-modules";
+import { preloadableLazy } from "@/lib/preloadable-lazy";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import { AuthScene } from "@/pages/auth/auth-scene";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
+import { teamIdFromPath } from "@/lib/team-query-keys";
+import { workspacePagePath, workspaceTeamId } from "@/lib/workspace-routes";
 
-const AdminPage = lazy(() => import("@/pages/admin"));
+const AdminPage = preloadableLazy(() => import("@/pages/admin"));
 const EcommerceManagementPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-management-page"));
 const EcommerceAgentConfigPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-agent-config-page"));
 const AnalyticsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnalyticsPage })));
+const TrafficPage = lazyAdminPage(() => import("@/pages/admin/traffic/traffic-page"));
 const AnnouncementsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnnouncementsPage })));
 const BannerAnnouncementsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.BannerAnnouncementsPage })));
 const StorageResourcesPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.StorageResourcesPage })));
@@ -27,6 +34,9 @@ const AgentLessonsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-p
 const ChannelsPage = lazyAdminPage(() => import("@/pages/admin/channels/channels-page"));
 const LogicalModelsPage = lazyAdminPage(() => import("@/pages/admin/logical-models/logical-models-page"));
 const AdminPluginsPage = lazyAdminPage(() => import("@/pages/admin/plugins/plugins-page"));
+const AdminOfficialAssetsPage = lazyAdminPage(() => import("@/pages/admin/official-assets-page"));
+const AdminOfficialAssetRecommendationsPage = lazyAdminPage(() => import("@/pages/admin/official-asset-recommendations-page"));
+const AdminMCPPage = lazyAdminPage(() => import("@/pages/admin/mcp/mcp-page"));
 const SkillCurationPage = lazyAdminPage(() => import("@/pages/admin/skill-curation-page"));
 const AdminSkillsPage = lazyAdminPage(() => import("@/pages/admin/skills/skills-page"));
 const AdminSkillWorkbenchPage = lazyAdminPage(() => import("@/pages/admin/skills/admin-skill-workbench-page"));
@@ -51,23 +61,18 @@ const AdminFeedbacksPage = lazyAdminPage(() => import("@/pages/admin/feedbacks/f
 const UsersPage = lazyAdminPage(() => import("@/pages/admin/users/users-page"));
 const UserGroupsPage = lazyAdminPage(() => import("@/pages/admin/user-groups/user-groups-page"));
 const AssetsPage = workspaceRoutePages.assets;
-const LoginPage = lazy(() => import("@/pages/auth/login"));
-const RegisterPage = lazy(() => import("@/pages/auth/register"));
-const ForgotPasswordPage = lazy(() => import("@/pages/auth/forgot-password"));
+const LoginPage = preloadableLazy(() => import("@/pages/auth/login"));
+const RegisterPage = preloadableLazy(() => import("@/pages/auth/register"));
+const ForgotPasswordPage = preloadableLazy(() => import("@/pages/auth/forgot-password"));
 const CanvasPage = workspaceRoutePages.canvas;
 const CanvasProjectPage = workspaceRoutePages.canvasProject;
-const SharedCanvasPage = lazy(() => import("@/pages/canvas/shared"));
-const SharedReviewPage = lazy(() => import("@/pages/reviews/shared"));
-const ReviewsPage = lazy(() => import("@/pages/reviews"));
-const ReviewDetailPage = lazy(() => import("@/pages/reviews/detail"));
-const ArkPortraitResultPage = lazy(() => import("@/pages/ark-portrait-result"));
+const SharedCanvasPage = preloadableLazy(() => import("@/pages/canvas/shared"));
+const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
 const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
-const NotFound = lazy(() => import("@/pages/not-found"));
-const ProductionListPage = lazy(() => import("@/pages/production"));
-const ProductionDetailPage = lazy(() => import("@/pages/production/detail"));
+const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
@@ -79,11 +84,14 @@ const ProjectCreatePage = workspaceRoutePages.projectCreate;
 const SettingsPage = workspaceRoutePages.settings;
 const ReferralPage = workspaceRoutePages.referral;
 const AdminReferralPage = lazyAdminPage(() => import("@/pages/admin/referral/referral-admin-page"));
-const TestVoiceRecording = lazy(() => import("@/pages/test-voice-recording"));
-const UserLayout = lazy(() => import("@/layouts/user-layout"));
+const UserLayout = preloadableLazy(() => import("@/layouts/user-layout"));
+const TeamsPage = preloadableLazy(() => import("@/pages/teams"));
+const TeamWorkspacePage = preloadableLazy<object>(() => import("@/pages/teams").then((module) => ({ default: module.TeamWorkspacePage })));
+const TeamMembersPage = preloadableLazy<object>(() => import("@/pages/teams/members").then((module) => ({ default: module.TeamMembersPane })));
+const TeamWalletPage = preloadableLazy<object>(() => import("@/pages/teams/wallet").then((module) => ({ default: module.TeamWalletPane })));
 
-function deferred(element: ReactNode) {
-    return <Suspense fallback={<WorkspaceRouteLoader />}>{element}</Suspense>;
+function deferred(element: ReactNode, fallback: ReactNode = <WorkspaceRouteLoader />) {
+    return <Suspense fallback={fallback}>{element}</Suspense>;
 }
 
 function fullScreenDeferred(element: ReactNode) {
@@ -92,7 +100,7 @@ function fullScreenDeferred(element: ReactNode) {
 
 function AuthenticatedWorkspaceLayout() {
     const { pathname } = useLocation();
-    const isCanvasProjectRoute = pathname.startsWith("/canvas/");
+    const isCanvasProjectRoute = workspacePagePath(pathname).startsWith("/canvas/");
     const fallback = isCanvasProjectRoute ? <CanvasRefreshShell /> : <FullScreenLoader label="正在打开创作空间" detail="准备当前页面" />;
     return (
         <RequireAuth allowAnonymous={isGuestWorkspacePath(pathname)}>
@@ -102,6 +110,15 @@ function AuthenticatedWorkspaceLayout() {
                 </UserLayout>
             </Suspense>
         </RequireAuth>
+    );
+}
+
+function RootLayout() {
+    return (
+        <>
+            <Outlet />
+            <AuthDialogHost />
+        </>
     );
 }
 
@@ -116,220 +133,224 @@ function AuthenticatedWorkspaceLayout() {
 function devRoutes() {
     const FolderPreviewLab = lazy(() => import("@/pages/dev/folder-preview-lab"));
     const PrevisReproLab = lazy(() => import("@/pages/dev/previs-repro-lab"));
+    const TestVoiceRecording = lazy(() => import("@/pages/test-voice-recording"));
     return [
         { path: "/dev/folders", element: fullScreenDeferred(<FolderPreviewLab />), errorElement: <RouteErrorPage /> },
         { path: "/dev/previs-repro", element: fullScreenDeferred(<PrevisReproLab />), errorElement: <RouteErrorPage /> },
+        { path: "/test-voice-recording", element: <RequireAuth>{fullScreenDeferred(<TestVoiceRecording />)}</RequireAuth>, errorElement: <RouteErrorPage /> },
     ];
 }
 
-export const router = createBrowserRouter(
-    [
-        {
-            element: <AuthScene />,
-            errorElement: <RouteErrorPage />,
-            children: [
-                { path: "/login", element: fullScreenDeferred(<LoginPage />) },
-                { path: "/register", element: fullScreenDeferred(<RegisterPage />) },
-                { path: "/forgot-password", element: fullScreenDeferred(<ForgotPasswordPage />) },
-            ],
-        },
-        { path: "/share/canvas/:token", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
-        { path: "/review/:shareId", element: fullScreenDeferred(<SharedReviewPage />), errorElement: <RouteErrorPage /> },
-        { path: "/ark-portrait/result", element: fullScreenDeferred(<ArkPortraitResultPage />), errorElement: <RouteErrorPage /> },
-        ...(import.meta.env.DEV ? devRoutes() : []),
-        {
-            element: <AuthenticatedWorkspaceLayout />,
-            errorElement: <RouteErrorPage />,
-            children: [
-                { path: "/", element: deferred(<CreatePage />) },
-                { path: "/create", element: deferred(<CreatePage />) },
-                { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
-                {
-                    path: "/toolbox/image",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="imageWorkbenchEnabled">{deferred(<ImageWorkbenchPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/toolbox/video",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="videoWorkbenchEnabled">{deferred(<VideoWorkbenchPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/tasks",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="taskCenterEnabled">{deferred(<TasksPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                { path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> },
-                {
-                    path: "/reviews",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ReviewsPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/reviews/:reviewId",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ReviewDetailPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                { path: "/skills", element: <RequireAuth>{deferred(<SkillsPage />)}</RequireAuth> },
-                { path: "/skills/:skillId/edit", element: <RequireAuth>{deferred(<SkillWorkbenchPage />)}</RequireAuth> },
-                {
-                    path: "/plugins",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="pluginCenterEnabled">{deferred(<PluginsPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/plugins/eagle",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="pluginCenterEnabled">{deferred(<EagleLibraryPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/wallet",
-                    element: <RequireAuth>{null}</RequireAuth>,
-                },
-                { path: "/settings", element: <RequireAuth>{deferred(<SettingsPage />)}</RequireAuth> },
-                { path: "/referral", element: <RequireAuth>{deferred(<ReferralPage />)}</RequireAuth> },
-                { path: "/test-voice-recording", element: <RequireAuth>{deferred(<TestVoiceRecording />)}</RequireAuth> },
-                {
-                    path: "/projects",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectsPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/projects/new",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectCreatePage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/projects/:projectId",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectDetailPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/projects/:projectId/e/:episodeId",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectDetailPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/production",
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProductionListPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                },
-                ...["/production/:projectId/:view?", "/production/:projectId/chapters/:chapterId", "/production/:projectId/workflow/:unitId/:stage?"].map((path) => ({
-                    path,
-                    element: (
-                        <RequireAuth>
-                            <RequireFeature feature="shortDramaEnabled">{deferred(<ProductionDetailPage />)}</RequireFeature>
-                        </RequireAuth>
-                    ),
-                })),
-                { path: "/production/:projectId/*", element: <Navigate to=".." relative="path" replace /> },
-                { path: "/projects/:projectId/*", element: <Navigate to=".." relative="path" replace /> },
-                { path: "/canvas", element: <RequireAuth>{deferred(<CanvasPage />)}</RequireAuth> },
-                {
-                    path: "/canvas/:id",
-                    element: (
-                        <RequireAuth>
-                            <CanvasProjectPage />
-                        </RequireAuth>
-                    ),
-                },
-                {
-                    path: "/admin",
-                    element: <RequireAuth>{deferred(<AdminPage />)}</RequireAuth>,
-                    children: [
-                        { index: true, element: <AnalyticsPage /> },
-                        { path: "users", element: <UsersPage /> },
-                        { path: "user-groups", element: <UserGroupsPage /> },
-                        { path: "login-logs", element: <LoginLogsPage /> },
-                        { path: "email-logs", element: <EmailLogsPage /> },
-                        { path: "feedbacks", element: <AdminFeedbacksPage /> },
-                        { path: "channels", element: <ChannelsPage /> },
-                        // 关闭前台模型只影响用户端模型来源；后台仍可进入，便于开启前先配置。
-                        { path: "models", element: <LogicalModelsPage /> },
-                        { path: "ecommerce", element: <Navigate to="/admin/ecommerce/agent" replace /> },
-                        { path: "ecommerce/agent", element: <EcommerceAgentConfigPage /> },
-                        { path: "ecommerce/library", element: <EcommerceManagementPage /> },
-                        { path: "ecommerce/library/skills", element: <EcommerceManagementPage /> },
-                        { path: "ecommerce/library/categories", element: <EcommerceManagementPage /> },
-                        // 旧地址：知识库、Skills、品类并入「知识与技能」，小夜设置并入「电商 Agent 配置」
-                        { path: "ecommerce/skills", element: <Navigate to="/admin/ecommerce/library/skills" replace /> },
-                        { path: "ecommerce/categories", element: <Navigate to="/admin/ecommerce/library/categories" replace /> },
-                        { path: "ecommerce-knowledge", element: <Navigate to="/admin/ecommerce/library" replace /> },
-                        { path: "ecommerce-skills", element: <Navigate to="/admin/ecommerce/library/skills" replace /> },
-                        { path: "ecommerce-categories", element: <Navigate to="/admin/ecommerce/library/categories" replace /> },
-                        { path: "plugins", element: <AdminPluginsPage /> },
-                        { path: "workbench-tools", element: <WorkbenchToolsPage /> },
-                        { path: "pose-library", element: <PoseLibraryAdminPage /> },
-                        { path: "skills", element: <AdminSkillsPage /> },
-                        { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },
-                        { path: "skill-curation", element: <SkillCurationPage /> },
-                        { path: "payments", element: <AdminPaymentsPage /> },
-                        { path: "prompt-templates", element: <StoryboardPromptsPage /> },
-                        { path: "storyboard-prompts", element: <Navigate to="/admin/prompt-templates" replace /> },
-                        { path: "announcements", element: <AnnouncementsPage /> },
-                        { path: "banner-announcements", element: <BannerAnnouncementsPage /> },
-                        { path: "agent-lessons", element: <AgentLessonsPage /> },
-                        { path: "resources", element: <StorageResourcesPage /> },
-                        { path: "credit-operations", element: <CreditOperationsPage /> },
-                        { path: "redemption-codes", element: <RedemptionCodesPage /> },
-                        { path: "referral", element: <AdminReferralPage /> },
-                        { path: "logs", element: <LogsPage /> },
-                        { path: "settings", element: <Navigate to="runtime-policy" replace /> },
-                        { path: "settings/appearance", element: <AppearanceSettingsPage /> },
-                        { path: "settings/drawing-engine", element: <DrawingEngineSettingsPage /> },
-                        { path: "settings/concurrency", element: <Navigate to="/admin/settings/runtime-policy" replace /> },
-                        { path: "settings/runtime-policy", element: <RuntimePolicySettingsPage /> },
-                        { path: "settings/features", element: <FeatureAvailabilityPage /> },
-                        { path: "settings/access", element: <AccessSettingsPage /> },
-                        { path: "settings/email", element: <EmailSettingsPage /> },
-                        { path: "settings/storage", element: <StorageSettingsPage /> },
-                        { path: "settings/ark-private-assets", element: <ArkPrivateAssetsSettingsPage /> },
-                        { path: "settings/response-interception", element: <ResponseInterceptionSettingsPage /> },
-                        { path: "settings/third-party", element: <ThirdPartySettingsPage /> },
-                        { path: "settings/system-update", element: <SystemUpdatePage /> },
-                        { path: "settings/system-performance", element: <SystemPerformancePage /> },
-                        { path: "settings/libtv", element: <Navigate to="/admin/settings/third-party" replace /> },
-                    ],
-                },
-            ],
-        },
-        { path: "*", element: fullScreenDeferred(<NotFound />) },
-    ],
-    { basename: import.meta.env.BASE_URL },
-);
+const routes: RouteObject[] = [
+    {
+        element: <AuthScene />,
+        errorElement: <RouteErrorPage />,
+        children: [
+            { path: "/login", element: fullScreenDeferred(<LoginPage />) },
+            { path: "/register", element: fullScreenDeferred(<RegisterPage />) },
+            { path: "/forgot-password", element: fullScreenDeferred(<ForgotPasswordPage />) },
+        ],
+    },
+    { path: "/share/canvas/:token", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
+    // H5 真人认证回跳页：多在未登录的手机上打开，不进入工作区登录守卫。
+    { path: "/ark-portrait/result", element: fullScreenDeferred(<ArkPortraitResultPage />), errorElement: <RouteErrorPage /> },
+    ...(import.meta.env.DEV ? devRoutes() : []),
+    {
+        element: <AuthenticatedWorkspaceLayout />,
+        errorElement: <RouteErrorPage />,
+        children: [
+            { path: "/", element: deferred(<CreatePage />) },
+            { path: "/create", element: deferred(<CreatePage />) },
+            { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
+            {
+                path: "/toolbox/image",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="imageWorkbenchEnabled">{deferred(<ImageWorkbenchPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/toolbox/video",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="videoWorkbenchEnabled">{deferred(<VideoWorkbenchPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/tasks",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="taskCenterEnabled">{deferred(<TasksPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            { path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> },
+            {
+                path: "/teams",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="teamsEnabled">{deferred(<TeamsPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/teams/:teamId",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="teamsEnabled">{deferred(<TeamWorkspacePage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+                children: [
+                    { index: true, element: <Navigate to="canvas" replace /> },
+                    { path: "canvas", element: deferred(<CanvasPage />) },
+                    { path: "canvas/:id", element: deferred(<CanvasProjectPage />, <CanvasRefreshShell />) },
+                    { path: "assets", element: deferred(<AssetsPage />) },
+                    { path: "create", element: <RequireFeature feature="creditsEnabled">{deferred(<CreatePage />)}</RequireFeature> },
+                    { path: "members", element: deferred(<TeamMembersPage />) },
+                    { path: "wallet", element: <RequireFeature feature="creditsEnabled">{deferred(<TeamWalletPage />)}</RequireFeature> },
+                    { path: "*", element: deferred(<NotFound />) },
+                ],
+            },
+            { path: "/skills", element: <RequireAuth>{deferred(<SkillsPage />)}</RequireAuth> },
+            { path: "/skills/:skillId/edit", element: <RequireSkillAdmin>{deferred(<SkillWorkbenchPage />)}</RequireSkillAdmin> },
+            {
+                path: "/plugins",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="pluginCenterEnabled">{deferred(<PluginsPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/plugins/eagle",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="pluginCenterEnabled">{deferred(<EagleLibraryPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/wallet",
+                element: <RequireAuth>{null}</RequireAuth>,
+            },
+            { path: "/settings", element: <RequireAuth>{deferred(<SettingsPage />)}</RequireAuth> },
+            { path: "/referral", element: <RequireAuth>{deferred(<ReferralPage />)}</RequireAuth> },
+            {
+                path: "/projects",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectsPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/projects/new",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectCreatePage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/projects/:projectId",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectDetailPage />, <StudioOpening />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/projects/:projectId/e/:episodeId",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="shortDramaEnabled">{deferred(<ProjectDetailPage />, <StudioOpening />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            { path: "/projects/:projectId/*", element: <Navigate to=".." relative="path" replace /> },
+            { path: "/canvas", element: <RequireAuth>{deferred(<CanvasPage />)}</RequireAuth> },
+            {
+                path: "/canvas/:id",
+                element: (
+                    <RequireAuth>
+                        <CanvasProjectPage />
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/admin",
+                element: <RequireAuth>{deferred(<AdminPage />)}</RequireAuth>,
+                children: [
+                    { index: true, element: <AnalyticsPage /> },
+                    { path: "traffic", element: <TrafficPage /> },
+                    { path: "users", element: <UsersPage /> },
+                    { path: "user-groups", element: <UserGroupsPage /> },
+                    { path: "login-logs", element: <LoginLogsPage /> },
+                    { path: "email-logs", element: <EmailLogsPage /> },
+                    { path: "feedbacks", element: <AdminFeedbacksPage /> },
+                    { path: "channels", element: <ChannelsPage /> },
+                    // 关闭前台模型只影响用户端模型来源；后台仍可进入，便于开启前先配置。
+                    { path: "models", element: <LogicalModelsPage /> },
+                    { path: "ecommerce", element: <Navigate to="/admin/ecommerce/agent" replace /> },
+                    { path: "ecommerce/agent", element: <EcommerceAgentConfigPage /> },
+                    { path: "ecommerce/library", element: <EcommerceManagementPage /> },
+                    { path: "ecommerce/library/skills", element: <EcommerceManagementPage /> },
+                    { path: "ecommerce/library/categories", element: <EcommerceManagementPage /> },
+                    // 旧地址：知识库、Skills、品类并入「知识与技能」，小夜设置并入「电商 Agent 配置」
+                    { path: "ecommerce/skills", element: <Navigate to="/admin/ecommerce/library/skills" replace /> },
+                    { path: "ecommerce/categories", element: <Navigate to="/admin/ecommerce/library/categories" replace /> },
+                    { path: "ecommerce-knowledge", element: <Navigate to="/admin/ecommerce/library" replace /> },
+                    { path: "ecommerce-skills", element: <Navigate to="/admin/ecommerce/library/skills" replace /> },
+                    { path: "ecommerce-categories", element: <Navigate to="/admin/ecommerce/library/categories" replace /> },
+                    { path: "plugins", element: <AdminPluginsPage /> },
+                    { path: "official-assets", element: <AdminOfficialAssetsPage /> },
+                    { path: "official-asset-recommendations", element: <AdminOfficialAssetRecommendationsPage /> },
+                    { path: "mcp", element: <AdminMCPPage /> },
+                    { path: "workbench-tools", element: <WorkbenchToolsPage /> },
+                    { path: "pose-library", element: <PoseLibraryAdminPage /> },
+                    { path: "skills", element: <AdminSkillsPage /> },
+                    { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },
+                    { path: "skill-curation", element: <SkillCurationPage /> },
+                    { path: "payments", element: <AdminPaymentsPage /> },
+                    { path: "prompt-templates", element: <StoryboardPromptsPage /> },
+                    { path: "storyboard-prompts", element: <Navigate to="/admin/prompt-templates" replace /> },
+                    { path: "announcements", element: <AnnouncementsPage /> },
+                    { path: "banner-announcements", element: <BannerAnnouncementsPage /> },
+                    { path: "agent-lessons", element: <AgentLessonsPage /> },
+                    { path: "resources", element: <StorageResourcesPage /> },
+                    { path: "credit-operations", element: <CreditOperationsPage /> },
+                    { path: "redemption-codes", element: <RedemptionCodesPage /> },
+                    { path: "referral", element: <AdminReferralPage /> },
+                    { path: "logs", element: <LogsPage /> },
+                    { path: "settings", element: <Navigate to="runtime-policy" replace /> },
+                    { path: "settings/appearance", element: <AppearanceSettingsPage /> },
+                    { path: "settings/drawing-engine", element: <DrawingEngineSettingsPage /> },
+                    { path: "settings/concurrency", element: <Navigate to="/admin/settings/runtime-policy" replace /> },
+                    { path: "settings/runtime-policy", element: <RuntimePolicySettingsPage /> },
+                    { path: "settings/features", element: <FeatureAvailabilityPage /> },
+                    { path: "settings/access", element: <AccessSettingsPage /> },
+                    { path: "settings/email", element: <EmailSettingsPage /> },
+                    { path: "settings/storage", element: <StorageSettingsPage /> },
+                    { path: "settings/ark-private-assets", element: <ArkPrivateAssetsSettingsPage /> },
+                    { path: "settings/response-interception", element: <ResponseInterceptionSettingsPage /> },
+                    { path: "settings/third-party", element: <ThirdPartySettingsPage /> },
+                    { path: "settings/system-update", element: <SystemUpdatePage /> },
+                    { path: "settings/system-performance", element: <SystemPerformancePage /> },
+                    { path: "settings/libtv", element: <Navigate to="/admin/settings/third-party" replace /> },
+                ],
+            },
+        ],
+    },
+    { path: "*", element: fullScreenDeferred(<NotFound />) },
+];
+
+export const router = createBrowserRouter([
+    {
+        element: <RootLayout />,
+        children: routes,
+        loader: ({ request }) => (teamIdFromPath(new URL(request.url).pathname) !== workspaceTeamId ? redirectDocument(request.url) : null),
+        shouldRevalidate: ({ nextUrl }) => teamIdFromPath(nextUrl.pathname) !== workspaceTeamId,
+    },
+]);

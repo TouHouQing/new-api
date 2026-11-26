@@ -9,8 +9,7 @@ import { buildAudioGenerationMetadata, buildVideoGenerationMetadata, generationR
 import { canvasGenerationPromptMetadata } from "@/lib/canvas/canvas-generation-submission";
 import { mediaVersionFieldsBeforeReplace } from "@/lib/canvas/canvas-media-versions";
 import { producedModelCandidateForGeneration } from "@/lib/canvas/produced-model";
-import { isDoubaoAudioConfig } from "@/lib/audio-generation";
-import { canvasGenerationTaskDraft } from "@/lib/canvas/canvas-task-draft";
+import { isDoubaoAudioConfig, isEvoLinkSeedAudioConfig } from "@/lib/audio-generation";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 import type { CanvasGenerationExecution } from "./canvas-generation-executor-types";
@@ -18,32 +17,29 @@ import type { CanvasGenerationExecution } from "./canvas-generation-executor-typ
 const NODE_STATUS_LOADING = "loading" as const;
 const NODE_STATUS_SUCCESS = "success" as const;
 
-export async function executeVideoGeneration(
-    {
-        nodeId,
-        sourceNode,
-        canvasNodes,
-        prompt,
-        effectivePrompt,
-        generationConfig,
-        generationContext,
-        controller,
-        projectId,
-        canvasConnections,
-        setNodes,
-        setConnections,
-        startGenerationRequest,
-        finishGenerationRequest,
-        bindGenerationTask,
-        applyGenerationTaskResult,
-        registerPendingNodeIds,
-        styleMetadata,
-        skillMetadata,
-        taskContext,
-        retryContext,
-    }: CanvasGenerationExecution,
-    runTask?: Parameters<typeof runCanvasGenerationTaskToConsumer>[1]["runTask"],
-) {
+export async function executeVideoGeneration({
+    nodeId,
+    sourceNode,
+    canvasNodes,
+    prompt,
+    effectivePrompt,
+    generationConfig,
+    generationContext,
+    controller,
+    projectId,
+    canvasConnections,
+    setNodes,
+    setConnections,
+    startGenerationRequest,
+    finishGenerationRequest,
+    bindGenerationTask,
+    applyGenerationTaskResult,
+    registerPendingNodeIds,
+    styleMetadata,
+    skillMetadata,
+    taskContext,
+    retryContext,
+}: CanvasGenerationExecution, runTask?: Parameters<typeof runCanvasGenerationTaskToConsumer>[1]["runTask"]) {
     const spec = nodeSizeFromRatio(generationConfig.size, NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, NODE_DEFAULT_SIZE[CanvasNodeType.Video].height) || NODE_DEFAULT_SIZE[CanvasNodeType.Video];
     const reuseSourceNode = canGenerateMediaInPlace(sourceNode, CanvasNodeType.Video);
     const isExistingVideoNode = sourceNode?.type === CanvasNodeType.Video && Boolean(sourceNode.metadata?.content) && !reuseSourceNode;
@@ -52,7 +48,7 @@ export async function executeVideoGeneration(
     const parent = sourceNode?.position || { x: 0, y: 0 };
     const videoGenerationMetadata = buildVideoGenerationMetadata(sourceNode, generationContext, generationConfig);
     // 原位重新生成沿用用户起的名称（命名标记随旧 metadata 一起保留）；新建的结果节点仍按提示词命名。
-    const keptVideoTitle = reuseSourceNode ? manualNodeTitle(sourceNode) : undefined;
+    const keptVideoTitle = reuseSourceNode ? manualNodeTitle(canvasNodes.find((node) => node.id === nodeId)) : undefined;
     const videoNode: CanvasNodeData = {
         id: videoId,
         type: CanvasNodeType.Video,
@@ -63,6 +59,7 @@ export async function executeVideoGeneration(
         metadata: {
             // 就地重生成不能继承旧任务的计时字段；媒体内容与提示词不在清理范围内。
             ...resetGenerationTaskMetadata(reuseSourceNode ? sourceNode?.metadata : undefined, NODE_STATUS_LOADING),
+            manualTitle: Boolean(keptVideoTitle),
             ...(reuseSourceNode ? mediaVersionFieldsBeforeReplace(sourceNode) : {}),
             taskCreatedAt: new Date().toISOString(),
             ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
@@ -80,6 +77,9 @@ export async function executeVideoGeneration(
             watermark: generationConfig.videoWatermark,
             references: generationReferenceUrls(generationContext),
             ...videoGenerationMetadata,
+            videoReferenceMode:
+                sourceNode?.metadata?.videoReferenceMode ??
+                (sourceNode?.type === CanvasNodeType.Video && videoGenerationMetadata.videoEditOperation === "reference_to_video" && !videoGenerationMetadata.videoStartFrameNodeId && !videoGenerationMetadata.videoEndFrameNodeId ? "all" : undefined),
             ...styleMetadata,
             ...skillMetadata,
         },
@@ -135,7 +135,7 @@ export async function executeVideoGeneration(
                 referenceAudios: generationContext.referenceAudios,
                 signal: controller.signal,
                 metadata: {
-                    canvasTaskDraft: canvasGenerationTaskDraft(submittedVideoNode, videoConnections, reuseSourceNode ? sourceNode : undefined),
+                    assetTitle: videoNode.title,
                     sourceNodeId: nodeId,
                     ...taskContext,
                     resolvedCharacterVersions: generationContext.resolvedCharacterVersions,
@@ -158,37 +158,35 @@ export async function executeVideoGeneration(
     }
 }
 
-export async function executeAudioGeneration(
-    {
-        voiceRightsConfirmedFor,
-        nodeId,
-        sourceNode,
-        prompt,
-        effectivePrompt,
-        generationConfig,
-        generationContext,
-        controller,
-        projectId,
-        setNodes,
-        setConnections,
-        startGenerationRequest,
-        finishGenerationRequest,
-        bindGenerationTask,
-        applyGenerationTaskResult,
-        registerPendingNodeIds,
-        taskContext,
-        skillMetadata,
-        retryContext,
-    }: CanvasGenerationExecution,
-    runTask?: Parameters<typeof runCanvasGenerationTaskToConsumer>[1]["runTask"],
-) {
+export async function executeAudioGeneration({
+    voiceRightsConfirmedFor,
+    nodeId,
+    sourceNode,
+    canvasNodes,
+    prompt,
+    effectivePrompt,
+    generationConfig,
+    generationContext,
+    controller,
+    projectId,
+    setNodes,
+    setConnections,
+    startGenerationRequest,
+    finishGenerationRequest,
+    bindGenerationTask,
+    applyGenerationTaskResult,
+    registerPendingNodeIds,
+    taskContext,
+    skillMetadata,
+    retryContext,
+}: CanvasGenerationExecution, runTask?: Parameters<typeof runCanvasGenerationTaskToConsumer>[1]["runTask"]) {
     const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
     // 空音频节点与已有生成结果都原位产出；旧音频进入版本历史，生成期间仍可试听。
     const reuseSourceNode = canGenerateMediaInPlace(sourceNode, CanvasNodeType.Audio);
     const isExistingAudioNode = sourceNode?.type === CanvasNodeType.Audio && Boolean(sourceNode.metadata?.content);
     const audioId = reuseSourceNode ? nodeId : nanoid();
     const parent = sourceNode?.position || { x: 0, y: 0 };
-    const keptAudioTitle = reuseSourceNode ? manualNodeTitle(sourceNode) : undefined;
+    const keptAudioTitle = reuseSourceNode ? manualNodeTitle(canvasNodes.find((node) => node.id === nodeId)) : undefined;
     const audioNode: CanvasNodeData = {
         id: audioId,
         type: CanvasNodeType.Audio,
@@ -198,8 +196,7 @@ export async function executeAudioGeneration(
         height: reuseSourceNode ? sourceNode!.height : spec.height,
         metadata: {
             ...(reuseSourceNode && isExistingAudioNode ? { ...resetGenerationTaskMetadata(sourceNode?.metadata, NODE_STATUS_LOADING), ...mediaVersionFieldsBeforeReplace(sourceNode) } : {}),
-            // 空音频节点原位生成会重建 metadata，命名标记要跟着保留，下次重新生成仍沿用名称。
-            ...(keptAudioTitle ? { manualTitle: true } : {}),
+            manualTitle: Boolean(keptAudioTitle),
             ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
             status: NODE_STATUS_LOADING,
             ...buildAudioGenerationMetadata(generationConfig),
@@ -229,13 +226,13 @@ export async function executeAudioGeneration(
                 referenceAudios: generationContext.referenceAudios,
                 signal: controller.signal,
                 metadata: {
+                    assetTitle: audioNode.title,
                     sourceNodeId: nodeId,
                     ...taskContext,
-                    canvasTaskDraft: canvasGenerationTaskDraft(audioNode, audioConnections, reuseSourceNode && !isExistingAudioNode ? sourceNode : undefined),
+                    ...(sourceNode?.metadata?.audioVoiceBindings?.length ? { audioVoiceBindings: sourceNode.metadata.audioVoiceBindings } : {}),
                     resolvedCharacterVersions: generationContext.resolvedCharacterVersions,
                     resolvedCharacterVoiceKey: generationContext.resolvedCharacterVoices[0]?.voiceKey,
                     ...skillMetadata,
-                    voiceRightsConfirmedFor,
                 },
             },
             {
@@ -250,6 +247,13 @@ export async function executeAudioGeneration(
 }
 
 function doubaoAudioPrompt(config: CanvasGenerationExecution["generationConfig"], prompt: string, audioCount: number, imageCount: number) {
+    if (isEvoLinkSeedAudioConfig(config)) {
+        if (audioCount <= 0) return prompt;
+        const next = prompt.replace(/@(音频|Audio|audio)(\d+)/g, "@audio$2");
+        const missing = Array.from({ length: audioCount }, (_, index) => `@audio${index + 1}`).filter((marker) => !next.includes(marker));
+        return missing.length ? `${missing.join(" ")} ${next}` : next;
+    }
+    if (config.audioMode === "tts") return prompt;
     if (!isDoubaoAudioConfig(config)) return prompt;
     // 参考图片模式的 text_prompt 只保留要合成的文本，图片走 references。
     if (imageCount > 0)

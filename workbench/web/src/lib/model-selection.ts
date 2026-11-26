@@ -1,9 +1,11 @@
-import { defaultImageCapabilityConfig, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { defaultImageCapabilityConfig, modelCapabilityConfigFor, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoProfileForOperation, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { preserveImageSettings, preserveVideoSettings, preserveVideoBoolean, resolvedMediaConfig } from "@/lib/media-settings";
 import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
 import { isLocalAudioConfig, isLocalSeparationConfig, isLocalMusicConfig, localMusicOptions, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
 import { imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
 import { imageSizePresets } from "@/lib/image-size-presets";
-import { modelOptionName, PUBLIC_MODEL_CATALOG_ID, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { currentGenerationBatchLimit } from "./generation-batch-limit";
+import { modelOptionName, PUBLIC_MODEL_CATALOG_ID, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelInputSummary = {
     textCount: number;
@@ -42,8 +44,9 @@ export type ModelReferenceLimits = {
  * 或 1 张参考图片，两者不能同时使用。
  */
 export function audioReferenceCapacity(config: AiConfig, model: string) {
-    if (["yingce-local-audio", "yingce-local-separation"].includes(audioProtocol(config, model) || "")) return 1;
-    return audioProtocol(config, model) === "doubao-streaming-tts" ? 3 : 0;
+    const protocol = audioProtocol(config, model);
+    if (protocol === "yingce-local-audio" || protocol === "yingce-local-separation") return 1;
+    return protocol === "doubao-streaming-tts" || protocol === "evolink-seed-audio" ? 3 : 0;
 }
 
 export function isDoubaoAudioModel(config: AiConfig, model: string) {
@@ -57,7 +60,7 @@ export function audioModelForConnection(config: AiConfig, explicit = "") {
     const selected = String(explicit || "").trim();
     if (selected) return selected;
     if (String(config.audioModel || "").trim()) return config.audioModel;
-    return (config.audioModels || []).find((item) => isDoubaoAudioModel(config, item)) || "";
+    return (config.audioModels || []).find((item) => audioReferenceCapacity(config, item) > 0 || isDoubaoAudioModel(config, item)) || "";
 }
 
 /**
@@ -127,11 +130,21 @@ export function configuredModelDisplayName(config: AiConfig, value: string) {
 export function modelCompatibilityError(config: AiConfig, model: string, requirements?: ModelRequirements) {
     const capability = requirements?.capability;
     if (!capability) return "";
+    if (capability === "video" && delegatesVideoCapabilityToUpstream(config, model)) return "";
     const input = requirements?.input;
     const visualInputCount = input ? input.imageCount + input.characterCount : 0;
     const channel = resolveModelChannel(config, model);
     const logicalCost = channel.modelCosts?.find((item) => item.model === modelOptionName(model));
-    if (capability === "video" && delegatesVideoCapabilityToUpstream(config, model)) return "";
+    if (capability === "video" && requirements.videoOperation) {
+        const video = modelCapabilityConfigFor(config, model).video;
+        const limit = video?.modeLimits?.[requirements.videoOperation];
+        if (video && limit) {
+            const profile = videoProfileForOperation(video, requirements.videoOperation);
+            if (visualInputCount > profile.references.maxImages) return `${videoOperationLabel(requirements.videoOperation)}最多支持 ${profile.references.maxImages} 张图片`;
+            const ratio = requirements.options?.size;
+            if (typeof ratio === "string" && ratio && limit.ratios.length && !profile.ratios.includes(ratio)) return `${videoOperationLabel(requirements.videoOperation)}不支持 ${ratio} 画幅`;
+        }
+    }
     const logicalSpecs = logicalCost?.logicalCapabilityProfiles?.length ? logicalCost.logicalCapabilityProfiles : logicalCost?.logicalCapabilitySpec ? [logicalCost.logicalCapabilitySpec] : [];
     if (logicalSpecs.length) {
         const publicOptionNames = logicalCost?.logicalCapabilitySpec?.options || {};
@@ -200,27 +213,35 @@ export function modelPromptLengthError(config: AiConfig, model: string, capabili
 }
 
 export function modelRequestOptions(config: AiConfig, capability: ModelCapability): Record<string, unknown> {
+    config = resolvedMediaConfig(config, capability, config.model || (capability === "image" ? config.imageModel : config.videoModel));
     switch (capability) {
-        case "image":
+        case "image": {
+            const image = modelCapabilityConfigFor(config, config.model || config.imageModel).image!;
+            const explicit = (value: string | undefined) => Boolean(value?.trim() && !["auto", "any"].includes(value.trim().toLowerCase()));
             return (
-                imageParameterRequest(modelCapabilityConfigFor(config, config.model || config.imageModel).image!, config) ?? {
-                    size: config.size,
-                    imageResolution: config.imageResolution,
-                    quality: config.quality,
-                    transparentBackground: config.transparentBackground === "true",
+                imageParameterRequest(image, config) ?? {
+                    ...(image.size.parameter !== "none" ? { size: config.size } : {}),
+                    ...(explicit(config.imageResolution) ? { imageResolution: config.imageResolution } : {}),
+                    ...(explicit(config.quality) ? { quality: config.quality } : {}),
+                    ...(image.transparentBackground.supported ? { transparentBackground: config.transparentBackground === "true" } : {}),
                     count: Number(config.count),
                 }
             );
-        case "video":
-            return { size: config.size, videoSeconds: Number(config.videoSeconds), vquality: config.vquality, videoGenerateAudio: config.videoGenerateAudio === "true", videoWatermark: config.videoWatermark === "true" };
-        case "audio":
-            if (isLocalMusicConfig(config)) {
-                const { audioLyrics: _, ...options } = localMusicOptions(config);
-                return { ...options, audioSeconds: Number(options.audioSeconds), audioBpm: Number(options.audioBpm), audioLanguage: config.audioLanguage || "zh", audioFormat: "flac" };
-            }
-            if (isLocalSeparationConfig(config)) return { audioStems: config.audioStems || "pair" };
-            if (isLocalAudioConfig(config)) return { audioVoice: normalizeAudioVoiceForConfig(config, config.audioVoice), audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed), audioLanguage: config.audioLanguage || "zh" };
+        }
+        case "video": {
+            const video = modelCapabilityConfigFor(config, config.model).video!;
             return {
+                ...(video.ratios.length ? { size: config.size } : {}),
+                ...(video.durationSupported !== false ? { videoSeconds: Number(config.videoSeconds) } : {}),
+                ...(video.resolutions.length ? { vquality: config.vquality } : {}),
+                ...(video.generateAudio.supported ? { videoGenerateAudio: config.videoGenerateAudio === "true" } : {}),
+                ...(video.watermark.supported ? { videoWatermark: config.videoWatermark === "true" } : {}),
+            };
+        }
+        case "audio":
+            if (isLocalSeparationConfig(config)) return { audioStems: config.audioStems || "pair" };
+            return {
+                audioMode: config.audioMode,
                 audioVoice: config.audioVoice,
                 audioFormat: config.audioFormat,
                 audioSpeed: Number(config.audioSpeed),
@@ -317,16 +338,21 @@ export function compatibleModelInGroup(config: AiConfig, models: string[], requi
     const compatible = models.filter((model) => !modelCompatibilityError(config, model, requirements));
     if (!compatible.length) return "";
     if (compatible.length === 1) return compatible[0];
+    // 用户显式选中的模型只要兼容就必须保留：同显示名组内可能包含不同 SKU（如 fast/quality），
+    // 按价格重路由会静默改变产物档位，且与请求日志对不上。仅在未指定偏好或偏好不兼容时，
+    // 才回退到组内最低价成员（无成本信息的模型视为最贵，避免被当成默认落点）。
+    if (preferred && compatible.includes(preferred)) return preferred;
     const priceOf = (model: string) => {
         const channel = resolveModelChannel(config, model);
         const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(model));
         return cost && Number.isFinite(cost.unitPriceMicrocredits) ? cost.unitPriceMicrocredits : Number.POSITIVE_INFINITY;
     };
-    return compatible.sort((left, right) => priceOf(left) - priceOf(right) || (left === preferred ? -1 : right === preferred ? 1 : 0))[0];
+    return compatible.sort((left, right) => priceOf(left) - priceOf(right))[0];
 }
 
 export function resolveCompatibleModel(config: AiConfig, selected: string, requirements?: ModelRequirements) {
     if (!requirements?.capability) return selected;
+    if (selected && (requirements.capability === "image" || requirements.capability === "video")) return selected;
     const options = selectableModelsByCapability(config, requirements.capability);
     if (!options.length) return selected;
     if (requirements.capability === "video" && delegatesVideoCapabilityToUpstream(config, selected)) return selected;
@@ -391,7 +417,7 @@ export function resolveModelGenerationDefaults(
     const profile = modelCapabilityConfigFor(config, model);
 
     if (capability === "image" && profile.image) {
-        const normalized = normalizeImageValue(
+        const normalized = preserveImageSettings(
             profile.image,
             {
                 size: source("size"),
@@ -401,23 +427,33 @@ export function resolveModelGenerationDefaults(
                 count: source("count"),
                 transparentBackground: source("transparentBackground"),
             },
-            cost?.protocol,
+            resolveModelRequestConfig(config, model).interfaceType,
         );
-        return normalized;
+        const requestedCount = source("count") ?? normalized.count;
+        return {
+            ...normalized,
+            // 画布与创作页的张数是拆单数，不能被单模型 maxOutputs(=1) 压回 1。
+            count: /^-?\d+$/.test(requestedCount) ? String(Math.max(1, Math.min(currentGenerationBatchLimit(), Number(requestedCount)))) : requestedCount,
+        };
     }
 
     if (capability === "video" && profile.video) {
-        const normalized = normalizeVideoValue(profile.video, {
-            seconds: source("videoSeconds"),
-            ratio: source("size"),
-            resolution: source("vquality"),
-        });
+        const protocol = resolveModelRequestConfig(config, model).interfaceType;
+        const normalized = preserveVideoSettings(
+            profile.video,
+            {
+                seconds: source("videoSeconds"),
+                ratio: source("size"),
+                resolution: source("vquality"),
+            },
+            protocol,
+        );
         return {
             videoSeconds: normalized.seconds,
             size: normalized.ratio,
             vquality: normalized.resolution.replace(/p$/i, ""),
-            videoGenerateAudio: source("videoGenerateAudio") ?? String(profile.video.generateAudio.default),
-            videoWatermark: source("videoWatermark") ?? String(profile.video.watermark.default),
+            videoGenerateAudio: preserveVideoBoolean(profile.video.generateAudio.supported, profile.video.generateAudio.default, source("videoGenerateAudio")),
+            videoWatermark: preserveVideoBoolean(profile.video.watermark.supported, profile.video.watermark.default, source("videoWatermark")),
         };
     }
 
@@ -428,8 +464,8 @@ export function resolveModelVideoBooleanOptions(config: AiConfig, model: string,
     const profile = modelCapabilityConfigFor(config, model).video!;
     const defaults = resolveModelGenerationDefaults(config, model, "video", explicit, fallback);
     return {
-        videoGenerateAudio: profile.generateAudio.supported ? (defaults.videoGenerateAudio ?? String(profile.generateAudio.default)) : "false",
-        videoWatermark: profile.watermark.supported ? (defaults.videoWatermark ?? String(profile.watermark.default)) : "false",
+        videoGenerateAudio: defaults.videoGenerateAudio ?? String(profile.generateAudio.supported && profile.generateAudio.default),
+        videoWatermark: defaults.videoWatermark ?? String(profile.watermark.supported && profile.watermark.default),
     };
 }
 
@@ -513,6 +549,7 @@ export function resolveVideoOperationForModel(config: AiConfig, model: string, i
 }
 
 export function resolveVideoOperation(input: ModelInputSummary, storedOperation?: string) {
+    if (storedOperation === "reference_to_video" && input.imageCount + input.characterCount > 0) return storedOperation;
     if (storedOperation && !["text_to_video", "image_to_video", "audio_to_video", "extend", "reference_to_video"].includes(storedOperation)) return storedOperation;
     return inferVideoOperation(input);
 }

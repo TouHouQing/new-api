@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
 import { nanoid } from "nanoid";
+import { migrateCanvasNodeModel } from "@/lib/canvas/migrate-canvas-node-model";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { canvasAppearanceForPreset, DEFAULT_CANVAS_BACKGROUND_MODE, NEW_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, readCanvasAppearanceDefault, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { parseCanvasStorageDocument, rebaseCanvasProjects, serializeCanvasStorageDocument, type CanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
@@ -40,6 +41,10 @@ export type CanvasProject = {
 type CanvasStore = {
     hydrated: boolean;
     projects: CanvasProject[];
+    drafts: Record<string, { scope: string; project: CanvasProject }>;
+    createDraftProject: (title?: string, id?: string) => string;
+    getDraftProject: (id: string) => CanvasProject | null;
+    materializeDraft: (id: string) => void;
     createProject: (title?: string, projectId?: string) => string;
     importProject: (project: Partial<CanvasProject>) => string;
     openProject: (id: string) => CanvasProject | null;
@@ -54,6 +59,40 @@ type CanvasStore = {
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 export const CANVAS_STORE_KEY = "yingce:canvas_store";
+
+/** Upload placeholders and empty assistant sessions are UI state, not saved work. */
+function hasDraftContent(project: CanvasProject) {
+    return project.nodes.some((node) => !node.metadata?.fileUpload) || project.connections.length > 0 || project.chatSessions.some((session) => session.messages.length > 0) || project.previsScenes.length > 0 || Boolean(project.timeline?.clips.length);
+}
+
+function emptyCanvasProject(id: string, title: string, projectId?: string): CanvasProject {
+    const now = new Date().toISOString();
+    const appearanceDefault = readCanvasAppearanceDefault();
+    return {
+        id,
+        revision: 0,
+        projectId,
+        title,
+        createdAt: now,
+        updatedAt: now,
+        nodes: [],
+        connections: [],
+        chatSessions: [],
+        activeChatId: null,
+        appearance: appearanceDefault?.appearance ?? canvasAppearanceForPreset(useThemeStore.getState().theme),
+        backgroundMode: appearanceDefault?.backgroundMode || NEW_CANVAS_BACKGROUND_MODE,
+        showImageInfo: false,
+        viewport: initialViewport,
+        previsScenes: [],
+    };
+}
+
+// Only navigation intent survives a refresh in browser history; canvas data stays
+// out of persistence until content or an explicit save materializes this ID.
+export function canvasDraftNavigationState(id: string) {
+    const project = useCanvasStore.getState().getDraftProject(id);
+    return project ? { canvasDraft: { id, title: project.title, scope: getActiveUserScope() } } : undefined;
+}
 type PersistedCanvasState = Pick<CanvasStore, "projects">;
 type QueuedCanvasPersist = {
     name: string;
@@ -252,12 +291,22 @@ type CanvasStorageLockOptions = {
 const CANVAS_STORAGE_LOCK_PREFIX = "yingce:canvas-generation-storage-lock:";
 const canvasStorageTails = new Map<string, Promise<void>>();
 
+let warnedMissingCanvasStorageLock = false;
+
+function warnMissingCrossRealmCanvasStorageLock() {
+    if (warnedMissingCanvasStorageLock) return;
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    warnedMissingCanvasStorageLock = true;
+    console.warn("当前页面非安全上下文，画布生成持久化已降级为单标签互斥；多标签同时保存可能冲突。建议改用 HTTPS 或 localhost。");
+}
+
 function runWithBrowserCanvasStorageLock<T>(scope: string, operation: () => Promise<T>, options: CanvasStorageLockOptions) {
     const locks = typeof window !== "undefined" && typeof navigator !== "undefined" ? (navigator.locks as AsyncCanvasStorageLock | undefined) : undefined;
     const lockName = `${CANVAS_STORAGE_LOCK_PREFIX}${scope}`;
     if (locks) return locks.request(lockName, operation);
+    // 外层 withCanvasStorePersistenceLock 已有进程内串行；无 Web Locks 时允许单标签继续。
     if (options.requireCrossRealmLock && typeof window !== "undefined" && typeof document !== "undefined") {
-        throw new Error("当前浏览器不支持跨标签存储锁，已停止画布生成持久化");
+        warnMissingCrossRealmCanvasStorageLock();
     }
     return operation();
 }
@@ -597,7 +646,6 @@ async function recoverCanvasPersistenceJournalLocked(scope: string, name: string
     const journals = readCanvasPersistenceJournals(scope)
         .filter((journal) => journal.name === name)
         .sort((left, right) => left.savedAt.localeCompare(right.savedAt) || left.writerId.localeCompare(right.writerId) || left.token - right.token);
-    if (!journals.length) return initial;
     const storage = localForageStorageForScope(scope);
     let durable = parseCanvasStorageDocument(await storage.getItem(name), initial.state.projects);
     for (const journal of journals) {
@@ -608,6 +656,11 @@ async function recoverCanvasPersistenceJournalLocked(scope: string, name: string
         clearCanvasPersistenceJournal(scope, journal.token, journal.writerId);
         recordCanvasNodePersistenceCounts(durable.state.projects, saved.state.projects);
         durable = saved;
+    }
+    const projects = durable.state.projects.map(migrateCanvasNodeModel);
+    if (projects.some((project, index) => project !== durable.state.projects[index])) {
+        durable = { ...durable, state: { projects }, storageRevision: durable.storageRevision + 1, savedAt: new Date().toISOString() };
+        await storage.setItem(name, serializeCanvasStorageDocument(durable));
     }
     failedCanvasJournalRecoveries.delete(scope);
     return durable;
@@ -625,7 +678,7 @@ async function recoverCanvasPersistenceJournal(scope: string, name: string, init
             if ((initial.journalTokens?.[journal.writerId] ?? -1) >= journal.token) continue;
             for (const project of journal.projects) projects.set(project.id, project);
         }
-        const recoveredProjects = [...projects.values()];
+        const recoveredProjects = [...projects.values()].map(migrateCanvasNodeModel);
         if (getActiveUserScope() === scope) markCanvasLocalPersistencePending(recoveredProjects, error instanceof Error ? error.message : "本地恢复记录写入失败");
         return { ...initial, state: { projects: recoveredProjects } };
     }
@@ -710,31 +763,34 @@ export const useCanvasStore = create<CanvasStore>()(
         (set, get) => ({
             hydrated: false,
             projects: [],
+            drafts: {},
+            createDraftProject: (title = "未命名画布", id = nanoid()) => {
+                if (get().openProject(id)) return id;
+                set((state) => ({ drafts: { ...state.drafts, [id]: { scope: getActiveUserScope(), project: emptyCanvasProject(id, title) } } }));
+                return id;
+            },
+            getDraftProject: (id) => {
+                if (get().projects.some((project) => project.id === id)) return null;
+                const draft = get().drafts[id];
+                return draft?.scope === getActiveUserScope() ? draft.project : null;
+            },
+            materializeDraft: (id) => {
+                const draft = get().getDraftProject(id);
+                if (!draft) return;
+                set((state) => {
+                    const drafts = { ...state.drafts };
+                    delete drafts[id];
+                    return { drafts, projects: state.projects.some((project) => project.id === id) ? state.projects : [draft, ...state.projects] };
+                });
+            },
             createProject: (title = "未命名画布", projectId) => {
-                const now = new Date().toISOString();
                 const id = nanoid();
-                const appearanceDefault = readCanvasAppearanceDefault();
-                const project: CanvasProject = {
-                    id,
-                    revision: 0,
-                    projectId,
-                    title,
-                    createdAt: now,
-                    updatedAt: now,
-                    nodes: [],
-                    connections: [],
-                    chatSessions: [],
-                    activeChatId: null,
-                    appearance: appearanceDefault?.appearance ?? canvasAppearanceForPreset(useThemeStore.getState().theme),
-                    backgroundMode: appearanceDefault?.backgroundMode || NEW_CANVAS_BACKGROUND_MODE,
-                    showImageInfo: false,
-                    viewport: initialViewport,
-                    previsScenes: [],
-                };
+                const project = emptyCanvasProject(id, title, projectId);
                 set((state) => ({ projects: [project, ...state.projects] }));
                 return id;
             },
             importProject: (source) => {
+                source = migrateCanvasNodeModel({ ...source, nodes: source.nodes || [], connections: source.connections || [] });
                 const now = new Date().toISOString();
                 const project: CanvasProject = {
                     id: nanoid(),
@@ -758,10 +814,12 @@ export const useCanvasStore = create<CanvasStore>()(
                 return project.id;
             },
             openProject: (id) => {
-                return get().projects.find((item) => item.id === id) || null;
+                return get().projects.find((item) => item.id === id) || get().getDraftProject(id);
             },
             renameProject: (id, title) =>
                 set((state) => {
+                    const draft = get().getDraftProject(id);
+                    if (draft) return { drafts: { ...state.drafts, [id]: { scope: getActiveUserScope(), project: { ...draft, title: title.trim() || draft.title } } } };
                     const current = state.projects.find((project) => project.id === id);
                     const nextTitle = title.trim() || current?.title;
                     if (!current || current.title === nextTitle) return state;
@@ -769,12 +827,23 @@ export const useCanvasStore = create<CanvasStore>()(
                 }),
             deleteProjects: (ids) =>
                 set((state) => {
+                    const drafts = { ...state.drafts };
+                    for (const id of ids) delete drafts[id];
                     const projects = state.projects.filter((project) => !ids.includes(project.id));
-                    return { projects };
+                    return { drafts, projects: projects.length === state.projects.length ? state.projects : projects };
                 }),
             replaceProjects: (projects) => set({ projects }),
             updateProject: (id, patch) =>
                 set((state) => {
+                    const draft = get().getDraftProject(id);
+                    if (draft && !state.projects.some((project) => project.id === id)) {
+                        const next = { ...draft, ...patch };
+                        if (Object.keys(patch).every((key) => samePersistenceValue(draft[key as keyof CanvasProject], next[key as keyof CanvasProject]))) return state;
+                        const drafts = { ...state.drafts, [id]: { scope: getActiveUserScope(), project: next } };
+                        if (!hasDraftContent(next)) return { drafts };
+                        delete drafts[id];
+                        return { drafts, projects: [{ ...next, updatedAt: new Date().toISOString() }, ...state.projects] };
+                    }
                     const current = state.projects.find((project) => project.id === id);
                     if (!current) return state;
                     const next = { ...current, ...patch };

@@ -15,7 +15,7 @@ ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN --mount=type=cache,id=yingce-pi-npm,target=/root/.npm \
     npm ci --omit=dev --ignore-scripts --no-audit --no-fund --fetch-timeout=60000 --registry=${NPM_REGISTRY} --prefix /app/agent-runtime
 COPY backend/agent-runtime/pi/agent-runtime.mjs /app/agent-runtime/agent-runtime.mjs
-COPY yingce-agent/server.mjs /app/server.mjs
+COPY yingce-agent/server.mjs yingce-agent/run-directories.mjs yingce-agent/session-admission.mjs /app/
 
 ENV NODE_ENV=production
 USER app

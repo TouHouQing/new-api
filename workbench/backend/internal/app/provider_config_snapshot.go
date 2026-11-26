@@ -50,8 +50,26 @@ func (s *Service) decodeProviderConfigSnapshot(task *model.Task, attempt *model.
 	if protocol.IsLocal(snapshot.Config.InterfaceType) != snapshot.TrustedLocalChannel {
 		return nil, errors.New("本地模型配置缺少原始系统渠道授权")
 	}
+	registry := s.protocolRegistry()
+	if task.ProtocolBindingJSON != "" {
+		binding, err := decodeTaskProtocolBinding(task.ProtocolBindingJSON)
+		if err != nil {
+			return nil, err
+		}
+		if binding.ProviderID != snapshot.Config.InterfaceType || binding.ChannelID != snapshot.Config.ChannelID {
+			return nil, errors.New("任务绑定与原始模型执行配置不一致")
+		}
+		release, err := registry.BoundRelease(binding.ProviderID, binding.Digest)
+		if err != nil {
+			return nil, err
+		}
+		registry = release.Registry
+		snapshot.Config.pinned = true
+		snapshot.Config.releaseWithdrawn = !release.Selectable
+	}
+	snapshot.Config.registry = registry
 	if snapshot.ProtocolVersion != "" {
-		adapter, ok := s.protocolRegistry().Resolve(snapshot.Config.InterfaceType)
+		adapter, ok := registry.Resolve(snapshot.Config.InterfaceType)
 		if !ok || adapter.Metadata().Version != snapshot.ProtocolVersion {
 			return nil, errors.New("原任务的模型协议版本已变更，请核对原回执后恢复")
 		}
@@ -82,23 +100,23 @@ func (s *Service) captureRouteAttemptProviderConfig(attempt *model.RouteAttempt)
 	if err = json.Unmarshal([]byte(raw), &input); err != nil {
 		return err
 	}
-	config, err := s.resolveProviderConfig(input.Config)
+	config, err := s.resolveProviderConfig(input.Config, task)
 	if err != nil {
 		return err
 	}
-	if config.ChannelID != "" {
+	if config.ChannelID != "" && !config.pinned {
 		item, readErr := s.repo.ChannelModelByKey(config.ChannelID, providerChannelModelKey(config))
 		if readErr != nil {
 			return readErr
 		}
-		config.CapabilityConfig, err = normalizedChannelModelCapability(item, s.protocolRegistry())
+		config.CapabilityConfig, err = normalizedChannelModelCapability(item, config.registry)
 		if err != nil {
 			return err
 		}
 	}
 	snapshot := providerConfigSnapshot{Version: 1, TaskID: task.ID, UserID: task.UserID, AttemptID: attempt.ID, RouteRun: attempt.RouteRun, CreatedAt: time.Now().UTC(), Mode: input.Mode, TrustedLocalChannel: config.trustedLocalChannel, Config: config}
 	snapshot.ProxyURL = config.frozenProxyURL
-	if adapter, ok := s.protocolRegistry().Resolve(config.InterfaceType); ok {
+	if adapter, ok := config.registry.Resolve(config.InterfaceType); ok {
 		snapshot.ProtocolVersion = adapter.Metadata().Version
 	}
 	encoded, err := json.Marshal(snapshot)
@@ -123,7 +141,10 @@ func (s *Service) captureRouteAttemptProviderConfig(attempt *model.RouteAttempt)
 func (s *Service) resolveTaskProviderConfig(ctx context.Context, config providerConfig) (providerConfig, error) {
 	attempt, _ := ctx.Value(providerAttemptContext{}).(*model.RouteAttempt)
 	if attempt == nil {
-		return s.resolveProviderConfig(config)
+		if task, ok := ctx.Value(mediaExecutionTaskKey{}).(model.Task); ok {
+			return s.resolveProviderConfig(config, &task)
+		}
+		return s.resolveProviderConfig(config, nil)
 	}
 	taskID := taskExecutionID(ctx)
 	task, err := s.repo.Task(taskID)

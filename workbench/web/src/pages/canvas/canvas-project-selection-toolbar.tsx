@@ -22,9 +22,10 @@ type CanvasProjectSelectionToolbarProps = {
     onAlign: (mode: CanvasAlignmentMode) => void;
     onArrange: (mode: "row" | "column" | "grid" | "flow") => void;
     onCreateStoryboard: () => void;
+    onCreateFrame: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
-    onMergeVideos: () => void;
+    onCompareImages?: () => void;
     onSendSelectionToAgent: () => void;
 };
 
@@ -40,9 +41,10 @@ export function CanvasProjectSelectionToolbar({
     onAlign,
     onArrange,
     onCreateStoryboard,
+    onCreateFrame,
     onCreateReferenceGroup,
     onBatchConnect,
-    onMergeVideos,
+    onCompareImages,
     onSendSelectionToAgent,
 }: CanvasProjectSelectionToolbarProps) {
     const { t } = useTranslation();
@@ -52,9 +54,10 @@ export function CanvasProjectSelectionToolbar({
         onAlign,
         onArrange,
         onCreateStoryboard,
+        onCreateFrame,
         onCreateReferenceGroup,
         onBatchConnect,
-        onMergeVideos,
+        onCompareImages,
         onSendSelectionToAgent,
     } as Partial<ToolbarHandlers> as ToolbarHandlers;
 

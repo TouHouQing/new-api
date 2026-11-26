@@ -14,9 +14,10 @@ test("welcome entry loads configured appearance", async () => {
         .replace(/import\(/g, "loadModule(");
     await vm.runInNewContext(main.replace("void startWorkbench();", "startWorkbench();"), {
         window: { location: { pathname: "/welcome" } },
-        installChunkRecovery() {},
-        initializeWorkbenchHost: async () => {},
-        isIsolatedPrevisRepro: () => false,
+        reportStartupLoadFailure(error) {
+            throw error;
+        },
+        isIsolatedDirectorRepro: () => false,
         bootstrapAppearance: async () => {
             calls++;
         },
@@ -42,7 +43,6 @@ test("welcome effects preserve configured SEO title", () => {
                 window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} },
                 storyRef: { current: null },
                 restorePickerFocus: { current: false },
-                dialogRef: { current: null },
                 setReduced() {},
                 setLook() {},
                 getWelcomeLook() {},

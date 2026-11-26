@@ -8,10 +8,12 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { buildImageResolutionOptions, formatImageResolutionSize } from "@/lib/image-resolution-tiers";
-import { modelCapabilityConfigFor, normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { preserveImageSettings as normalizeImageValue, type ImageSettings } from "@/lib/media-settings";
+import { MediaSettingsNotice } from "./media-settings-notice";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
 import { imagePriceSelector, normalizeImagePriceSelector } from "@/lib/image-pricing";
-import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
+import { modelOptionName, resolveModelChannel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import { imageQualityLabel } from "@/lib/image-quality";
 
 export { imageQualityLabel } from "@/lib/image-quality";
@@ -48,12 +50,28 @@ type ImageSettingsPanelProps = {
     className?: string;
     maxCount?: number;
     quickCount?: number;
+    /** 画布节点的张数是拆单数，传值时按账号同时任务数取上限，不再受单模型 maxOutputs 限制。 */
+    countLimit?: number;
     /** 局部编辑等场景需要先允许选择参数，由后端负责最终计费校验。 */
     bypassPriceGuard?: boolean;
 };
 
-export function ImageSettingsPanel({
+export function ImageSettingsPanel(props: ImageSettingsPanelProps) {
+    const { config } = props;
+    const model = config.model || config.imageModel;
+    return (
+        <>
+            <MediaSettingsNotice config={props.config} capability="image" onChange={(field, value) => props.onConfigChange(field as Parameters<ImageSettingsPanelProps["onConfigChange"]>[0], value)} />
+            <ImageProfileControls {...props} profile={mergedImageCapabilityConfig(config, model)} protocol={resolveModelRequestConfig(config, model).interfaceType} priceTiers={imageModelPriceTiers(config)} />
+        </>
+    );
+}
+
+export function ImageProfileControls({
     config,
+    profile,
+    protocol,
+    priceTiers = [],
     onConfigChange,
     theme,
     showTitle = true,
@@ -64,23 +82,23 @@ export function ImageSettingsPanel({
     className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5",
     maxCount = 15,
     quickCount = 3,
+    countLimit,
     bypassPriceGuard = false,
-}: ImageSettingsPanelProps) {
-    const profile = mergedImageCapabilityConfig(config, config.model || config.imageModel);
-    const normalized = normalizeImageValue(profile, config);
+}: Omit<ImageSettingsPanelProps, "config"> & { profile: ImageCapabilityConfig; protocol?: string; config: ImageSettings; priceTiers?: ReturnType<typeof imageModelPriceTiers> }) {
+    const normalized = normalizeImageValue(profile, config, protocol);
     const quality = normalized.quality;
     const transparentBackground = normalized.transparentBackground === "true";
-    const effectiveMaxCount = Math.min(maxCount, profile.maxOutputs);
-    const count = Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count)));
+    const effectiveMaxCount = Math.min(maxCount, countLimit === undefined ? profile.maxOutputs : countLimit);
+    // 传了 countLimit 时 config.count 是拆单数，normalized.count 已被单模型 maxOutputs 压到 1。
+    const count = countLimit === undefined ? Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count))) : Math.max(1, Math.min(effectiveMaxCount, Math.floor(Number(config.count)) || 1));
     const activeSize = normalized.size;
     const activeQualityOptions = profile.quality.values.map((value) => ({ value, label: imageQualityLabel(value) }));
-    const priceTiers = imageModelPriceTiers(config);
     if (profile.parameters)
         return (
             <ImageSettingsTheme theme={theme}>
                 <div className={className}>
                     {showTitle ? <div className="mb-3 text-base font-semibold">图像设置</div> : null}
-                    <ImageParameterFields profile={profile} config={config} onChange={onConfigChange} showSize={showSize} showCount={showCount} showQuality={showQuality} showTransparent={showTransparent} />
+                    <ImageParameterFields profile={profile} config={config} onChange={onConfigChange} showSize={showSize} showCount={showCount} showQuality={showQuality} showTransparent={showTransparent} countLimit={countLimit} />
                 </div>
             </ImageSettingsTheme>
         );
@@ -205,6 +223,7 @@ function OptionPill({ selected, disabled = false, theme, onClick, children }: { 
     return (
         <button
             type="button"
+            aria-pressed={selected}
             className="h-8 cursor-pointer rounded-full px-2 text-xs transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-40"
             style={{ background: selected ? theme.toolbar.activeBg : "transparent", color: theme.node.text, outlineColor: theme.node.muted }}
             disabled={disabled}

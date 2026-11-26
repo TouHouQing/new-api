@@ -9,6 +9,8 @@ import { ConnectionPath } from "@/components/canvas/canvas-connections";
 import { CanvasNodeToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-toolbar";
 import { CanvasFrameNode } from "@/components/canvas/canvas-frame-node";
 import { CanvasNode } from "@/components/canvas/canvas-node";
+import { CanvasCharacterReferenceNodeContent } from "@/components/canvas/canvas-character-reference-node";
+import { CanvasCharacterReferenceModal } from "@/components/canvas/canvas-character-reference-modal";
 import { CanvasBatchTableNodeContent } from "@/components/canvas/canvas-batch-table-node";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { CanvasViewport } from "@/components/canvas/canvas-viewport";
@@ -24,6 +26,8 @@ import { getPublicCanvasShare } from "@/services/api/canvas-share";
 import { useCanvasThemeStore, useCanvasThemeScope } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "@/types/canvas";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { useThemePack } from "@/themes/use-theme-pack";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 type ContextMenu = { x: number; y: number; world: Position; nodeId?: string };
 type DragState = { primaryId: string; nodeIds: string[]; startX: number; startY: number; origins: Map<string, Position>; moved: boolean };
 
@@ -50,6 +54,8 @@ export default function SharedCanvasPage() {
     const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
+    const pack = useThemePack();
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
 
     const unauthorized = useCallback(() => message.warning("未授权：分享画布仅供查看，该操作不会执行。"), [message]);
     const infoNode = nodes.find((node) => node.id === infoNodeId) || null;
@@ -249,19 +255,24 @@ export default function SharedCanvasPage() {
                     ...node,
                     width: collapsed ? (isCanvasFolderNode(node) ? FOLDER_COLLAPSED_WIDTH : 240) : frame?.expandedWidth || node.width,
                     height: collapsed ? (isCanvasFolderNode(node) ? FOLDER_COLLAPSED_HEIGHT : 144) : frame?.expandedHeight || node.height,
-                    metadata: {
-                        ...node.metadata,
-                        frame: {
-                            collapsed,
-                            expandedWidth: collapsed ? node.width : frame?.expandedWidth || node.width,
-                            expandedHeight: collapsed ? node.height : frame?.expandedHeight || node.height,
-                        },
-                    },
+                    metadata: { ...node.metadata, frame: { collapsed, expandedWidth: collapsed ? node.width : frame?.expandedWidth || node.width, expandedHeight: collapsed ? node.height : frame?.expandedHeight || node.height } },
                 };
             }),
         );
     const renderSharedNode = useCallback(
         (node: CanvasNodeData): ReactNode => {
+            if (node.metadata?.sharedCharacter)
+                return (
+                    <div
+                        className="h-full w-full"
+                        onDoubleClickCapture={(event) => {
+                            event.stopPropagation();
+                            setInfoNodeId(node.id);
+                        }}
+                    >
+                        <CanvasCharacterReferenceNodeContent node={node} />
+                    </div>
+                );
             if (node.type === CanvasNodeType.Script) return <SharedScriptNode node={node} onUnauthorized={unauthorized} />;
             if (node.type === CanvasNodeType.BatchTable)
                 return (
@@ -311,7 +322,7 @@ export default function SharedCanvasPage() {
         );
 
     return (
-        <main className="relative h-screen overflow-hidden" style={{ background: resolveCanvasAppearance(appearance, colorTheme).background, color: theme.node.text }}>
+        <main data-canvas-viewport className="relative h-screen overflow-hidden" style={{ background: resolveCanvasAppearance(appearance, colorTheme).background, color: theme.node.text }}>
             <header className="pointer-events-none absolute inset-x-0 top-0 z-[var(--z-panel-floating)] flex h-16 items-center justify-between px-5">
                 <div className="pointer-events-auto flex min-w-0 items-center gap-3">
                     <Share2 className="size-4" style={{ color: theme.node.muted }} />
@@ -350,14 +361,7 @@ export default function SharedCanvasPage() {
                 <svg
                     className="absolute overflow-visible"
                     viewBox={`${connectionBounds.left} ${connectionBounds.top} ${connectionBounds.width} ${connectionBounds.height}`}
-                    style={{
-                        left: connectionBounds.left,
-                        top: connectionBounds.top,
-                        width: connectionBounds.width,
-                        height: connectionBounds.height,
-                        pointerEvents: "none",
-                        zIndex: 0,
-                    }}
+                    style={{ left: connectionBounds.left, top: connectionBounds.top, width: connectionBounds.width, height: connectionBounds.height, pointerEvents: "none", zIndex: 0 }}
                 >
                     {visibleConnections.map(({ connection, from, to }) => (
                         <ConnectionPath key={connection.id} connection={connection} from={from} to={to} active={false} onSelect={() => setInfoNodeId(to.id)} />
@@ -380,14 +384,7 @@ export default function SharedCanvasPage() {
                                 setSelectedNodeId(nodeId);
                                 setContextMenu(null);
                                 const dragged = [node, ...(frameChildrenById.get(nodeId) || [])];
-                                dragRef.current = {
-                                    primaryId: nodeId,
-                                    nodeIds: dragged.map((item) => item.id),
-                                    startX: event.clientX,
-                                    startY: event.clientY,
-                                    origins: new Map(dragged.map((item) => [item.id, item.position])),
-                                    moved: false,
-                                };
+                                dragRef.current = { primaryId: nodeId, nodeIds: dragged.map((item) => item.id), startX: event.clientX, startY: event.clientY, origins: new Map(dragged.map((item) => [item.id, item.position])), moved: false };
                                 document.body.style.cursor = "grabbing";
                             }}
                             onResize={() => undefined}
@@ -418,14 +415,7 @@ export default function SharedCanvasPage() {
                                 if (!target) return;
                                 setSelectedNodeId(nodeId);
                                 setContextMenu(null);
-                                dragRef.current = {
-                                    primaryId: nodeId,
-                                    nodeIds: [nodeId],
-                                    startX: event.clientX,
-                                    startY: event.clientY,
-                                    origins: new Map([[nodeId, target.position]]),
-                                    moved: false,
-                                };
+                                dragRef.current = { primaryId: nodeId, nodeIds: [nodeId], startX: event.clientX, startY: event.clientY, origins: new Map([[nodeId, target.position]]), moved: false };
                                 document.body.style.cursor = "grabbing";
                             }}
                             onHoverStart={keepToolbar}
@@ -443,7 +433,6 @@ export default function SharedCanvasPage() {
             </CanvasViewport>
 
             <CanvasNodeToolbar
-                onImageEdit={unauthorized}
                 node={dragRef.current ? null : toolbarNode}
                 viewport={viewport}
                 containerRef={containerRef}
@@ -461,8 +450,9 @@ export default function SharedCanvasPage() {
                 onUpload={unauthorized}
                 onDownload={unauthorized}
                 onSaveAsset={unauthorized}
-                onMaskEdit={unauthorized}
                 onRegionEdit={unauthorized}
+                onImageEdit={unauthorized}
+                onMaskEdit={unauthorized}
                 onRemoveBackground={unauthorized}
                 onLayerDecomposition={unauthorized}
                 onEmotion={unauthorized}
@@ -482,8 +472,6 @@ export default function SharedCanvasPage() {
                 extractingVideoFrames={false}
                 extractingAudio={false}
                 trimmingVideo={false}
-                onSubtitles={unauthorized}
-                onTimeline={unauthorized}
                 onReversePrompt={unauthorized}
                 onRetry={unauthorized}
                 onToggleFreeResize={unauthorized}
@@ -497,6 +485,12 @@ export default function SharedCanvasPage() {
             </div>
             <div className="pointer-events-none absolute bottom-5 right-5 z-[var(--z-panel-floating)] max-w-[340px] text-right text-xs leading-5" style={{ color: theme.node.muted }}>
                 访客操作仅在当前页面临时生效
+                {pack?.copy?.sealGlyph ? (
+                    <span className="shared-canvas-signature">
+                        <i aria-hidden="true">{pack.copy.sealGlyph}</i>
+                        {brandName}
+                    </span>
+                ) : null}
             </div>
 
             {contextMenu ? (
@@ -513,7 +507,11 @@ export default function SharedCanvasPage() {
                     }}
                 />
             ) : null}
-            <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={() => setInfoNodeId(null)} readOnly onUnauthorized={unauthorized} />
+            {infoNode?.metadata?.sharedCharacter ? (
+                <CanvasCharacterReferenceModal node={infoNode} open onClose={() => setInfoNodeId(null)} />
+            ) : (
+                <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={() => setInfoNodeId(null)} readOnly onUnauthorized={unauthorized} />
+            )}
         </main>
     );
 }

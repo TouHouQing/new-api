@@ -25,34 +25,16 @@ export type ExternalAssetSourceState = {
 export function useExternalAssetSources(open: boolean): ExternalAssetSourceState {
     const hydrated = usePluginStore((state) => state.hydrated);
     const installations = usePluginStore((state) => state.installations);
-    const needsEagle = open && hydrated && installations.some((installation) => installation.manifest.id === "eagle-asset-connector");
-    const [eagleLoaded, setEagleLoaded] = useState(false);
+    const pluginStates = usePluginStore((state) => state.pluginStates);
+    const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
     const [loadedSources, setLoadedSources] = useState<LoadedAssetSource[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
-    useEffect(() => {
-        if (!needsEagle) {
-            setEagleLoaded(true);
-            return;
-        }
-
-        let cancelled = false;
-        setEagleLoaded(false);
-        void import("@/lib/plugins/builtin/eagle")
-            .catch(() => undefined)
-            .finally(() => {
-                if (!cancelled) setEagleLoaded(true);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [needsEagle]);
-
     const sources = useMemo(() => {
-        if (!hydrated || (needsEagle && !eagleLoaded)) return [];
+        if (!open || !hydrated) return [];
         return createHostedAssetSources(installations);
-    }, [eagleLoaded, hydrated, installations, needsEagle]);
+    }, [open, hydrated, installations, pluginStates, runtimeStatuses]);
 
     useEffect(() => {
         const controller = new AbortController();

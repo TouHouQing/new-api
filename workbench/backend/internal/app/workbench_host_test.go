@@ -140,7 +140,7 @@ func TestWorkbenchDramaTaskAdmissionUsesHostModelsAndSegmentIdentity(t *testing.
 			assert.Empty(t, config["apiKey"], "host execution must not create an API key")
 			var generation canvasGenerationInput
 			require.NoError(t, json.Unmarshal([]byte(stored.InputJSON), &generation))
-			resolved, err := svc.resolveProviderConfig(generation.Config)
+			resolved, err := svc.resolveProviderConfig(generation.Config, nil)
 			require.NoError(t, err)
 			assert.Equal(t, "http://newapi.workbench.invalid/v1", resolved.BaseURL)
 			assert.Empty(t, resolved.APIKey)

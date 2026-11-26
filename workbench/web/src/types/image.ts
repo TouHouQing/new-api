@@ -7,6 +7,8 @@ export type ReferenceImage = {
     dataUrl: string;
     url?: string;
     storageKey?: string;
+    /** 方舟 asset 引用对应的原始资源，服务端仍核验归属与绑定。 */
+    sourceResourceId?: string;
     role?: "reference" | "first_frame" | "last_frame";
     slotKey?: string;
     bytes?: number;

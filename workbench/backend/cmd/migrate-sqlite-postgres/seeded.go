@@ -12,7 +12,7 @@ import (
 func migrateSeededTable[T any](name string) tableMigration {
 	base := migrateTable[T](name)
 	return tableMigration{name: name, run: func(source, target *gorm.DB, copyRows bool) (int, error) {
-		if name != "skill_curation_settings" && name != "skill_curation_roots" {
+		if name != "skill_curation_settings" && name != "skill_curation_roots" && name != "mcp_server_templates" {
 			return 0, errors.New("未声明的初始化数据表，拒绝替换")
 		}
 		if copyRows {

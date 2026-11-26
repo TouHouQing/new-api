@@ -36,40 +36,13 @@ function videoNode(assetId: string, storageKey: string): CanvasNodeData {
 }
 
 describe("applyGeneratedMediaResultMetadata", () => {
-    test("音轨交付逐项匹配原输出，重开保留已删除的轨道", () => {
-        const voice = audioAsset("voice-asset", "resource:voice");
-        const music = audioAsset("music-asset", "resource:music");
-        withAssetStorePersistenceSuppressed(() => useAssetStore.setState({ assets: [voice, music] }));
-        const node: CanvasNodeData = { ...videoNode(voice.id, voice.data.storageKey!), type: CanvasNodeType.Audio, metadata: { content: voice.data.url, storageKey: voice.data.storageKey, assetId: voice.id, taskId: "audio-task", status: "success" } };
-        const task = {
-            id: "audio-task",
-            type: "canvas_audio",
-            status: "succeeded" as const,
-            prompt: "",
-            attempts: 1,
-            createdAt: "",
-            updatedAt: "",
-            outputs: [
-                { outputIndex: 0, mediaType: "audio" as const, materializedAssetId: voice.id },
-                { outputIndex: 1, mediaType: "audio" as const, materializedAssetId: music.id },
-            ],
-            resultJson: JSON.stringify({
-                audios: [
-                    { dataUrl: voice.data.url, storageKey: voice.data.storageKey },
-                    { dataUrl: music.data.url, storageKey: music.data.storageKey },
-                ],
-            }),
-        };
-        expect(generationTaskOutputsApplied(node, task)).toBe(false);
-        const root: CanvasNodeData = { ...node, metadata: { ...node.metadata, generationOutputCount: 2, audioOutputNodeIds: ["music"] } };
-        const child: CanvasNodeData = { ...node, id: "music", metadata: { ...node.metadata, content: music.data.url, storageKey: music.data.storageKey, assetId: music.id, audioOutputIndex: 1, audioOutputSourceNodeId: root.id } };
-        expect(generationTaskOutputsApplied(root, task, [root, child])).toBe(true);
-        expect(generationTaskOutputsApplied(child, task, [root, child])).toBe(true);
-        const duplicated = { ...child, metadata: { ...child.metadata, content: voice.data.url, storageKey: voice.data.storageKey, assetId: voice.id } };
-        expect(generationTaskOutputsApplied(root, task, [root, duplicated])).toBe(false);
-        expect(generationTaskOutputsApplied(duplicated, task, [root, duplicated])).toBe(false);
-        expect(generationTaskOutputsApplied(root, task, [root])).toBe(true);
-        expect(generationTaskOutputsApplied(root, task, [root, { ...child, metadata: { ...child.metadata, assetId: "missing" } }])).toBe(false);
+    test("text output uses the asset already persisted by the task", async () => {
+        const node = { ...videoNode("old", ""), type: CanvasNodeType.Text, metadata: { assetId: "old", assetVersionId: "old-version" } };
+        const task = { id: "task", type: "canvas_text", status: "succeeded" as const, prompt: "改稿", attempts: 1, createdAt: "", updatedAt: "", resultJson: JSON.stringify({ text: "正文", assetId: "registered" }) };
+        const applied = await applyGenerationTaskResultToNodes([node], task, node.id);
+        expect(applied.node?.metadata?.assetId).toBe("registered");
+        expect(applied.node?.metadata?.assetVersionId).toBeUndefined();
+        expect(applied.node?.metadata?.content).toBe("正文");
     });
     test("旧 Midjourney 单图节点需要补齐结果，新堆叠与普通模型不重复恢复", () => {
         const old = { ...videoNode("asset", "resource:old"), type: CanvasNodeType.Image, metadata: { content: "/old.png", status: "success" as const, taskId: "task", producedModel: "CHANNEL::Midjourney v8.2 高速" } };

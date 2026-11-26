@@ -2,17 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { AGENT_TOOL_NAMES, agentToolCategory, agentToolCategoryLabel, agentToolErrorClassLabel, agentToolStatus, agentVisionFailureSummary, friendlyAgentToolSummary } from "@/lib/canvas/agent-tool-presentation";
 
 describe("Agent tool presentation", () => {
-    it("distinguishes native project actions and recovered receipts from canvas writes", () => {
-        expect(agentToolCategory("production_read")).toBe("read");
-        expect(agentToolCategoryLabel("production_edit", agentToolCategory("production_edit"))).toBe("项目制作");
-        expect(friendlyAgentToolSummary("production_edit", "", { eventType: "tool_completed", result: { replayed: true } })).toContain("原制作回执");
-        expect(friendlyAgentToolSummary("production_edit", "", { eventType: "tool_failed" })).toContain("未完成");
+    it("distinguishes reading a drama shot from saving its revision", () => {
+        expect(agentToolCategory("drama_shot_read")).toBe("read");
+        expect(agentToolCategory("drama_shot_update")).toBe("operate");
+        expect(agentToolCategoryLabel("drama_shot_update", "operate")).toBe("修改分镜");
+        expect(friendlyAgentToolSummary("drama_shot_update", "", { eventType: "tool_completed" })).toContain("短剧分镜已保存");
+        expect(friendlyAgentToolSummary("drama_shot_update", "", { eventType: "tool_failed" })).toBe("短剧分镜未保存");
     });
-    it("describes local image processing without claiming a model generation", () => {
-        expect(AGENT_TOOL_NAMES).toContain("image_process");
-        expect(agentToolCategory("image_process", { eventType: "tool_completed" })).toBe("operate");
-        expect(friendlyAgentToolSummary("image_process", "", { eventType: "tool_completed", result: { summary: "图片结果已采用到原画布，原图保留" } })).toBe("图片结果已采用到原画布，原图保留");
-    });
+
     it("separates read, create, and canvas operation activity", () => {
         expect(agentToolCategory("canvas_get_state", { eventType: "tool_completed" })).toBe("read");
         expect(agentToolCategoryLabel("canvas_get_state", "read")).toBe("读取清单");
@@ -144,6 +141,17 @@ describe("Agent tool presentation", () => {
         expect(agentToolStatus("canvas_get_state", "失败")).toBe("failed");
         expect(friendlyAgentToolSummary("canvas_get_state", "无法访问", { eventType: "tool_failed" })).toBe("获取画布清单失败");
     });
+    it("distinguishes MCP execution from canvas writes and describes memory recall", () => {
+        expect(agentToolCategory("mcp_list_tools")).toBe("read");
+        expect(agentToolCategory("memory_search")).toBe("read");
+        expect(agentToolCategory("mcp_call_tool")).toBe("other");
+        expect(friendlyAgentToolSummary("mcp_call_tool", "", undefined, true)).toBe("准备调用外部 MCP 工具");
+        expect(friendlyAgentToolSummary("mcp_call_tool", "", { eventType: "tool_failed" })).toBe("外部 MCP 工具调用未完成");
+        expect(agentToolStatus("mcp_call_tool", "", { eventType: "tool_completed", result: { isError: true } })).toBe("failed");
+        expect(friendlyAgentToolSummary("mcp_call_tool", "", { eventType: "tool_completed", result: { isError: true } })).toBe("外部 MCP 工具调用未完成");
+        expect(friendlyAgentToolSummary("mcp_list_tools", "", { eventType: "tool_completed" })).toBe("已读取可用 MCP 连接与工具");
+        expect(friendlyAgentToolSummary("memory_search", "", { eventType: "tool_completed" })).toBe("已检索个人记忆与历史会话");
+    });
 });
 
 describe("Agent tool error classification", () => {
@@ -152,6 +160,7 @@ describe("Agent tool error classification", () => {
         expect(agentToolErrorClassLabel({ result: { errorClass: "state_conflict" } })).toBe("画布状态已变化");
         expect(agentToolErrorClassLabel({ errorClass: "permission_violation", errorClassLabel: "超出本轮权限" })).toBe("超出本轮权限");
         expect(agentToolErrorClassLabel({ result: { errorClass: "upstream_failure" } })).toBe("上游故障");
+        expect(agentToolErrorClassLabel({ errorClass: "external_result_uncertain" })).toBe("外部操作结果待核对");
         expect(agentToolErrorClassLabel({ errorClass: "admission_failure" })).toBe("媒体生成准入失败");
         expect(agentToolErrorClassLabel({ errorClass: "invalid_model_output" })).toBe("模型输出问题");
         expect(agentToolErrorClassLabel({ errorClass: "unknown_new_class" })).toBe("工具执行失败");

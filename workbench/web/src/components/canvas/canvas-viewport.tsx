@@ -6,7 +6,7 @@ import { isDiscreteCanvasWheel } from "@/lib/canvas/canvas-wheel";
 import { canvasKeyboardIsBlocked } from "@/lib/canvas/canvas-keyboard-scope";
 import { canvasWheelBelongsToViewport, canvasWheelIntentTarget, createCanvasWheelIntent } from "@/lib/canvas/canvas-wheel-intent";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { applyCanvasLiveViewport, CANVAS_GRID_BLEED, canvasGridMetrics, subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasLiveViewport, CANVAS_GRID_BLEED, canvasGridMetrics, setCanvasGestureActive, subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { ViewportTransform } from "@/types/canvas";
 
@@ -17,7 +17,6 @@ type CanvasViewportProps = {
     appearance?: CanvasAppearance;
     backgroundMode?: CanvasBackgroundMode;
     onViewportChange: (viewport: ViewportTransform) => void;
-    onSelectedImageWheel?: (deltaPixels: number) => boolean;
     onViewportPreviewChange?: (viewport: ViewportTransform) => void;
     onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
     boxSelectEnabled?: boolean;
@@ -57,7 +56,6 @@ export function CanvasViewport({
     appearance,
     backgroundMode = "dots",
     onViewportChange,
-    onSelectedImageWheel,
     onViewportPreviewChange,
     onCanvasMouseDown,
     boxSelectEnabled = false,
@@ -77,12 +75,14 @@ export function CanvasViewport({
     const panState = useRef({
         isPanning: false,
         pointerId: -1,
+        button: -1,
         startX: 0,
         startY: 0,
         initialX: 0,
         initialY: 0,
         hasMoved: false,
     });
+    const suppressNextContextMenuRef = useRef(false);
     const viewportRef = useRef(viewport);
     const scaleRef = useRef(viewport.k);
     const containerRectRef = useRef<DOMRect | null>(null);
@@ -95,7 +95,6 @@ export function CanvasViewport({
     const pinchStateRef = useRef<PinchState>({ active: false, pointerIds: [-1, -1], initialDistance: 1, worldX: 0, worldY: 0, initialScale: viewport.k });
     const wheelIntentRef = useRef(createCanvasWheelIntent<Element>());
     const spacePressedRef = useRef(false);
-    const controlPressedRef = useRef(false);
     const [isSpacePressed, setIsSpacePressed] = useState(false);
     const [isPanning, setIsPanning] = useState(false);
 
@@ -106,6 +105,8 @@ export function CanvasViewport({
             if (container?.hasPointerCapture(id)) container.releasePointerCapture(id);
         }
         panState.current.isPanning = false;
+        panState.current.button = -1;
+        suppressNextContextMenuRef.current = false;
         pinchStateRef.current.active = false;
         touchPointsRef.current.clear();
         interactingRef.current = false;
@@ -114,10 +115,9 @@ export function CanvasViewport({
         frameRef.current = null;
         syncTimerRef.current = null;
         nextViewportRef.current = null;
-        delete container?.dataset.canvasViewportInteracting;
+        setCanvasGestureActive(container, "canvasViewportInteracting", false);
         setIsPanning(false);
         setIsSpacePressed(false);
-        document.body.style.cursor = "default";
     }, [interactive, containerRef]);
 
     useLayoutEffect(() => {
@@ -136,15 +136,15 @@ export function CanvasViewport({
         });
     }, [containerRef]);
 
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        const container = containerRef.current;
+        return () => {
             if (frameRef.current) cancelAnimationFrame(frameRef.current);
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-            delete containerRef.current?.dataset.canvasViewportInteracting;
-            document.body.style.cursor = "";
-        },
-        [containerRef],
-    );
+            setCanvasGestureActive(container, "canvasViewportInteracting", false);
+            setCanvasGestureActive(container, "canvasNodeDragging", false);
+        };
+    }, [containerRef]);
 
     const syncViewport = useCallback(() => {
         if (interactive) onViewportChange(viewportRef.current);
@@ -156,7 +156,7 @@ export function CanvasViewport({
             scaleRef.current = next.k;
             onViewportPreviewChange?.(next);
             const container = containerRef.current;
-            if (container) container.dataset.canvasViewportInteracting = "true";
+            setCanvasGestureActive(container, "canvasViewportInteracting", true);
             nextViewportRef.current = next;
             if (!frameRef.current)
                 frameRef.current = requestAnimationFrame((now) => {
@@ -171,7 +171,7 @@ export function CanvasViewport({
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
             syncTimerRef.current = setTimeout(() => {
                 interactingRef.current = false;
-                delete containerRef.current?.dataset.canvasViewportInteracting;
+                setCanvasGestureActive(containerRef.current, "canvasViewportInteracting", false);
                 syncViewport();
                 syncTimerRef.current = null;
             }, 120);
@@ -182,7 +182,6 @@ export function CanvasViewport({
     useEffect(() => {
         if (!interactive) return;
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Control") controlPressedRef.current = true;
             if (event.code !== "Space") return;
             if (canvasKeyboardIsBlocked(event.target instanceof Element ? event.target : null)) return;
             if (event.target instanceof Element && event.target.closest("input,textarea,select,button,[contenteditable='true']")) return;
@@ -192,7 +191,6 @@ export function CanvasViewport({
         };
 
         const handleKeyUp = (event: KeyboardEvent) => {
-            if (event.key === "Control") controlPressedRef.current = false;
             if (event.code !== "Space") return;
             spacePressedRef.current = false;
             setIsSpacePressed(false);
@@ -200,7 +198,6 @@ export function CanvasViewport({
 
         const handleBlur = () => {
             wheelIntentRef.current.reset();
-            controlPressedRef.current = false;
             spacePressedRef.current = false;
             setIsSpacePressed(false);
         };
@@ -234,19 +231,6 @@ export function CanvasViewport({
             if (!intentTarget && target?.closest(CANVAS_WHEEL_IGNORE_SELECTOR) && !isPinchZoom) {
                 // 普通滚动仍留在既有输入、弹层和滚动面板边界内。
                 if (event.shiftKey || absX > absY) event.preventDefault();
-                return;
-            }
-
-            if (
-                event.ctrlKey &&
-                controlPressedRef.current &&
-                !event.metaKey &&
-                !event.shiftKey &&
-                !document.activeElement?.matches("input,textarea,select,[contenteditable]:not([contenteditable='false'])") &&
-                !target?.closest(CANVAS_WHEEL_IGNORE_SELECTOR) &&
-                onSelectedImageWheel?.(deltaY)
-            ) {
-                event.preventDefault();
                 return;
             }
 
@@ -289,11 +273,13 @@ export function CanvasViewport({
                 true,
             );
         },
-        [containerRef, onSelectedImageWheel, scheduleViewportChange],
+        [containerRef, scheduleViewportChange],
     );
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
         if (!interactive) return;
+        // 若浏览器没有派发上一次拖动后的 contextmenu，下一次按下时丢弃过期抑制标记。
+        suppressNextContextMenuRef.current = false;
         const target = event.target instanceof Element ? event.target : null;
         // AntD 浮层通过 Portal 渲染到节点 DOM 之外；若不统一排除，会被误判为画布空白并捕获指针。
         if (target?.closest(CANVAS_POINTER_IGNORE_SELECTOR)) return;
@@ -351,6 +337,7 @@ export function CanvasViewport({
             panState.current = {
                 isPanning: true,
                 pointerId: event.pointerId,
+                button: event.button,
                 startX: event.clientX,
                 startY: event.clientY,
                 initialX: current.x,
@@ -358,18 +345,19 @@ export function CanvasViewport({
                 hasMoved: false,
             };
             setIsPanning(true);
-            document.body.style.cursor = "grabbing";
             return;
         }
 
         if (pointerIntent === "pan") {
             const current = viewportRef.current;
-            event.preventDefault();
+            // 保留右键单击的 contextmenu；右键拖动在移动后由 contextmenu 回调拦截。
+            if (event.button !== 2) event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             interactingRef.current = true;
             panState.current = {
                 isPanning: true,
                 pointerId: event.pointerId,
+                button: event.button,
                 startX: event.clientX,
                 startY: event.clientY,
                 initialX: current.x,
@@ -377,7 +365,6 @@ export function CanvasViewport({
                 hasMoved: false,
             };
             setIsPanning(true);
-            document.body.style.cursor = "grabbing";
         }
     };
 
@@ -412,7 +399,9 @@ export function CanvasViewport({
             const dy = event.clientY - panState.current.startY;
             if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
                 panState.current.hasMoved = true;
+                if (panState.current.button === 2) event.preventDefault();
             }
+            if (!panState.current.hasMoved) return;
 
             scheduleViewportChange({
                 x: panState.current.initialX + dx,
@@ -427,29 +416,34 @@ export function CanvasViewport({
                 touchPointsRef.current.clear();
                 panState.current.isPanning = false;
                 panState.current.pointerId = -1;
+                panState.current.button = -1;
                 interactingRef.current = false;
                 if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-                delete containerRef.current?.dataset.canvasViewportInteracting;
+                setCanvasGestureActive(containerRef.current, "canvasViewportInteracting", false);
                 syncViewport();
                 setIsPanning(false);
-                document.body.style.cursor = "";
                 return;
             }
 
             if (event.pointerType === "touch") touchPointsRef.current.delete(event.pointerId);
             if (!panState.current.isPanning || panState.current.pointerId !== event.pointerId) return;
 
-            if (event.type === "pointerup" && !panState.current.hasMoved) {
+            const { button, hasMoved } = panState.current;
+            if (event.type === "pointerup" && button === 2 && hasMoved) {
+                suppressNextContextMenuRef.current = true;
+            }
+            if (event.type === "pointerup" && button !== 2 && !hasMoved) {
                 onCanvasDeselect?.();
             }
             panState.current.isPanning = false;
             panState.current.pointerId = -1;
+            panState.current.button = -1;
             interactingRef.current = false;
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-            delete containerRef.current?.dataset.canvasViewportInteracting;
-            syncViewport();
+            setCanvasGestureActive(containerRef.current, "canvasViewportInteracting", false);
+            // Edge 等浏览器可能先派发 contextmenu；单击不能提交视口并关闭刚打开的菜单。
+            if (hasMoved) syncViewport();
             setIsPanning(false);
-            document.body.style.cursor = "";
         };
 
         window.addEventListener("pointermove", handlePointerMove);
@@ -495,18 +489,15 @@ export function CanvasViewport({
             ref={containerRef}
             data-canvas-viewport
             data-popover-anchor-container
-            data-canvas-pan-state={isPanning ? "grabbing" : isSpacePressed || !boxSelectEnabled ? "grab" : undefined}
-            className={`relative h-full w-full select-none overflow-clip touch-none ${isPanning ? "cursor-grabbing" : isSpacePressed || !boxSelectEnabled ? "cursor-grab" : "canvas-cursor-select"}`}
+            data-canvas-pan-state={isSpacePressed || !boxSelectEnabled ? "grab" : undefined}
+            className={`relative h-full w-full select-none overflow-clip touch-none ${isSpacePressed || !boxSelectEnabled ? "cursor-grab" : "canvas-cursor-select"}`}
             style={
                 {
                     background: resolvedAppearance.background,
                     overscrollBehavior: "none",
-                    "--canvas-live-x": `${viewport.x}px`,
-                    "--canvas-live-y": `${viewport.y}px`,
                     "--canvas-live-scale": viewport.k,
                     "--canvas-live-inverse-scale": 1 / Math.max(viewport.k, 0.05),
                     "--canvas-committed-scale": viewport.k,
-                    "--canvas-live-scale-ratio": 1,
                 } as React.CSSProperties
             }
             onPointerDown={handlePointerDown}
@@ -514,7 +505,15 @@ export function CanvasViewport({
                 const target = event.target instanceof Element ? event.target : null;
                 if (!target?.closest("[data-node-id],[data-connection-id],[data-canvas-no-zoom]")) onCanvasDoubleClick?.(event);
             }}
-            onContextMenu={onContextMenu}
+            onContextMenu={(event) => {
+                const isRightButtonDrag = panState.current.isPanning && panState.current.button === 2 && panState.current.hasMoved;
+                if (suppressNextContextMenuRef.current || isRightButtonDrag) {
+                    suppressNextContextMenuRef.current = false;
+                    event.preventDefault();
+                    return;
+                }
+                onContextMenu?.(event);
+            }}
             onDragEnter={(event) => {
                 if (isCanvasInternalDragEvent(event)) {
                     event.preventDefault();
@@ -550,11 +549,12 @@ export function CanvasViewport({
         >
             <CanvasGrid appearance={appearance} mode={backgroundMode} viewport={viewport} />
             {graphicsLayer}
-            <div data-canvas-world-layer data-popover-anchor-container className="canvas-world-layer absolute origin-top-left">
+            <div data-canvas-world-layer data-popover-anchor-container className="canvas-world-layer absolute origin-top-left" style={{ transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0)` }}>
                 <div data-canvas-world-raster-layer data-popover-anchor-container className="canvas-world-raster-layer absolute origin-top-left">
                     {children}
                 </div>
             </div>
+            {isPanning ? <div aria-hidden className="absolute inset-0 z-[var(--z-canvas-overlay)] cursor-grabbing" /> : null}
         </div>
     );
 }

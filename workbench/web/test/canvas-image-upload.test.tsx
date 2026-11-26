@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import "../src/i18n";
 import { createImageUploadPlaceholder, createFileUploadPlaceholder, interruptFileUpload, readUploadImageSize, uploadNodeType, uploadPercent, uploadPreviewClarity, uploadVeilOpacity } from "../src/lib/canvas/canvas-file-upload";
 import { CanvasNodeType } from "../src/types/canvas";
 import { isCanvasImageSourceNode } from "../src/lib/canvas/canvas-image-source";
@@ -102,7 +103,7 @@ describe("图片上传占位", () => {
         expect(create).toContain("if (!currentNode)");
         expect(create).toContain("fileUpload: undefined");
         const replace = hook.slice(hook.indexOf("const replaceNodeMedia"), hook.indexOf("const pasteSystemClipboard"));
-        expect(replace).toContain("await createFileNode(file, currentNode.position, nodeId)");
+        expect(replace).toContain("await createFileNode(file, currentNode.position, nodeId, options)");
         expect(create).toContain("original?.metadata?.content");
         expect(read("components/canvas/canvas-upload-modal.tsx")).toContain("onClose();\n            await pendingUpload;");
         expect(read("styles/globals.css")).toContain("prefers-reduced-motion: reduce");

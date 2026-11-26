@@ -2,22 +2,24 @@
   "format": 1,
   "upstream": {
     "repository": "https://github.com/ddcat-ai/open-ai-canvas",
-    "ref": "main",
-    "commit": "82fc5c03233c33380a5335146c50bb507deb5692",
-    "previousBase": "9fdebd07841b71caf4fa5e116b8a3b8af3a959ea",
-    "integratedCommitCount": 158
+    "ref": "v1.8.7.2",
+    "commit": "7da665512f30efeb46fa6f9703aa6472dedadcf1",
+    "previousBase": "ee6c0ee201b8b711aee0554280e169c0115dc144",
+    "integratedCommitCount": 220
   },
   "fork": {
     "repository": "https://github.com/TouHouQing/open-ai-canvas",
     "ref": "codex/yingce-platform",
     "commit": "bc323250bb24eb76abbf13c98eeeda7b9415922d",
-    "retainedBase": "6fb619af8d7c46364ee8e9e0da06f137ef7c8bb2"
+    "retainedBase": "6fb619af8d7c46364ee8e9e0da06f137ef7c8bb2",
+    "hostIntegrationBase": "2b17a1612"
   },
   "vendoredSource": {
     "directory": "workbench",
-    "files": 5975,
-    "bytes": 245503810,
-    "manifestSHA256": "51346e54eee258cbb5cee3380083d870bbad140824847393532c2c1712c5ab4c"
+    "files": 7738,
+    "bytes": 308176868,
+    "manifestSHA256": "b40b192a448b8ba36da78e735283334e16eecb24299580415a83fa6d303ca472",
+    "manifestFormat": "git ls-tree -rlz, excluding SOURCE.lock.json"
   },
   "exclusions": [
     ".github/ CI workflows (host uses its own)",

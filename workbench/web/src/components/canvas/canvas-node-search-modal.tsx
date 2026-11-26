@@ -170,7 +170,7 @@ function CanvasNodeSearchThumbnail({ node }: { node: CanvasNodeData }) {
     }
 
     const textPreview = node.metadata?.previewContent || node.metadata?.composerContent || node.metadata?.prompt || node.metadata?.content;
-    if (textPreview && (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown || node.type === CanvasNodeType.Script)) {
+    if (textPreview && (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Script)) {
         return (
             <span aria-hidden="true" className="line-clamp-3 h-11 w-16 overflow-hidden rounded-[var(--r-sm)] border px-2 py-1 text-[var(--fs-label)] leading-[11px] text-foreground/55" style={commonStyle}>
                 {textPreview}

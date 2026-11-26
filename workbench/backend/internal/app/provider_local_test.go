@@ -14,7 +14,7 @@ import (
 func TestLocalModelOnlyTrustsResolvedAdminChannel(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	svc, db := newChannelModelTestService(t)
-	if _, err := svc.resolveProviderConfig(providerConfig{InterfaceType: protocol.LocalText, BaseURL: "http://127.0.0.1:8001", trustedLocalChannel: true}); err == nil {
+	if _, err := svc.resolveProviderConfig(providerConfig{InterfaceType: protocol.LocalText, BaseURL: "http://127.0.0.1:8001", trustedLocalChannel: true}, nil); err == nil {
 		t.Fatal("untrusted custom channel bypassed keyless boundary")
 	}
 	channel := model.ModelChannel{ID: "local-channel", Name: "Local", Scope: model.ChannelScopeSystem, Enabled: true, BaseURL: "http://127.0.0.1:8001", APIFormat: "openai", ModelsJSON: `["local-text"]`}
@@ -26,7 +26,7 @@ func TestLocalModelOnlyTrustsResolvedAdminChannel(t *testing.T) {
 	if err := db.Create(&item).Error; err != nil {
 		t.Fatal(err)
 	}
-	config, err := svc.resolveProviderConfig(providerConfig{ChannelID: channel.ID, Model: item.ModelKey})
+	config, err := svc.resolveProviderConfig(providerConfig{ChannelID: channel.ID, Model: item.ModelKey}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

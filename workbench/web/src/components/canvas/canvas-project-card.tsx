@@ -1,3 +1,4 @@
+import { workspacePath } from "@/lib/workspace-routes";
 import { Check, Clapperboard, CloudUpload, Download, FileText, Frame, Image as ImageIcon, MoreHorizontal, Music2, Pencil, Play, Plus, Settings2, SquareDashed, Trash2, Video, X, Blocks } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -61,7 +62,7 @@ export function CanvasProjectCard({
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const editing = editingId === project.id;
     const selected = selectedIds.includes(project.id);
-    const open = () => navigate(`/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`);
+    const open = () => navigate(workspacePath(`/canvas/${project.id}${searchParams.size ? `?${searchParams}` : ""}`));
     const saveTitle = async () => {
         stopEditing();
         if (!hasRemoteUserDataSyncSession()) {
@@ -316,7 +317,7 @@ export function projectPreviewMediaList(nodes: CanvasNodeData[], limit: number, 
 
 function ProjectPreviewTile({ media }: { media: ProjectPreviewMedia }) {
     if (media.node.type !== CanvasNodeType.Video) {
-        return <CachedResourceImage storageKey={media.storageKey} src={media.url} alt="" loading="lazy" decoding="async" fallback={<MediaPlaceholder failed />} loadingFallback={<span className="canvas-project-mosaic-loading" />} />;
+        return <CachedResourceImage storageKey={media.storageKey} src={media.url} variant="thumbnail" alt="" loading="lazy" decoding="async" fallback={<MediaPlaceholder failed />} loadingFallback={<span className="canvas-project-mosaic-loading" />} />;
     }
     return <ProjectPreviewVideoFrame media={media} />;
 }

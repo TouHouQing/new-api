@@ -16,6 +16,12 @@ import (
 // Models 是应用持久化表的唯一清单，服务启动和跨数据库迁移必须共用它。
 func Models() []any {
 	return append(initialSchemaModels(),
+		&model.ProductionImport{},
+		&model.ProjectTimeline{},
+		&model.CloudAgentHistoryArchive{},
+		&model.OfficialAsset{},
+		&model.OfficialAssetImport{},
+		&model.OfficialAssetRecommendation{},
 		&model.ProjectShotPlanRecord{},
 		&model.ProjectCreationReceipt{},
 		&model.ProjectTranscript{},
@@ -38,15 +44,15 @@ func Models() []any {
 	)
 }
 
-// Curation tables are introduced and seeded by versions 46/47. Keep the
-// historical v1 shape for upgrade/rollback while Models covers the whole schema.
 func initialSchemaModels() []any {
-	return []any{
-		&model.ProductionImport{},
-		&model.ProjectTimeline{},
+	return append(teamModels(), []any{
+		&model.ChannelWebsite{},
+		&model.ChannelCatalogSnapshot{},
+		&model.ChannelProtocolSelection{},
 		&model.CloudAgentExecution{},
 		&model.UploadReservation{},
 		&model.CloudAgentPiSession{},
+		&model.AgentStorageUsage{},
 		&model.CloudAgentEventRecord{},
 		&model.CloudAgentMessageRecord{},
 		&model.CloudAgentCanvasMutation{},
@@ -59,6 +65,11 @@ func initialSchemaModels() []any {
 		&model.AgentMemoryRevision{},
 		&model.AgentMemoryDocument{},
 		&model.AgentMemoryDocumentRevision{},
+		&model.MCPServerTemplate{},
+		&model.MCPConnection{},
+		&model.MCPConnectionGrant{},
+		&model.MCPStorageUsage{},
+		&model.MCPToolExecution{},
 		&model.User{},
 		&model.UserGroup{},
 		&model.UserGroupChannel{},
@@ -83,6 +94,7 @@ func initialSchemaModels() []any {
 		&model.LogicalModelRoute{},
 		&model.RouteAttempt{},
 		&model.ApiCallLog{},
+		&model.SiteTrafficEvent{},
 		&model.ModelPricing{},
 		&model.CreditAccount{},
 		&model.CreditLedgerEntry{},
@@ -174,6 +186,9 @@ func initialSchemaModels() []any {
 		&model.Task{},
 		&model.CreationRun{},
 		&model.CreationSubmission{},
+		&model.CreationConversation{},
+		&model.CreationConversationMessage{},
+		&model.CreationConversationResource{},
 		&model.TaskTextDelta{},
 		&model.TaskLog{},
 		&model.Result{},
@@ -185,7 +200,8 @@ func initialSchemaModels() []any {
 		&model.DramaTake{},
 		&model.DramaSegment{},
 		&model.DramaJob{},
-	}
+		&model.EcommerceRound{},
+	}...)
 }
 
 func migrateSchemaV1(db *gorm.DB) error {

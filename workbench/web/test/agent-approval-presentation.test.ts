@@ -3,32 +3,6 @@ import { describe, expect, it } from "bun:test";
 import { agentApprovalPresentation } from "@/lib/canvas/agent-approval-presentation";
 
 describe("Agent approval presentation", () => {
-    it("shows the exact native chapter target and source before project approval", () => {
-        const view = agentApprovalPresentation({
-            call: { function: { name: "production_edit", arguments: JSON.stringify({ action: "unit.create", intentId: "native-intent-00001", arguments: { request: { title: "重逢", sourceText: "<p>清晨，旧友在站台重逢。</p>" } } }) } },
-            preview: { kind: "production", title: "创建章节与脚本", description: "将对本轮项目执行unit.create；原生权限仍生效。", items: [] },
-        });
-        expect(view.source).toBe("server");
-        expect(view.title).toBe("确认章节操作");
-        expect(view.items[0].summary).toBe("新建章节《重逢》");
-        expect(view.items[0].details).toContain("正文：清晨，旧友在站台重逢。");
-        expect(view.description).not.toContain("无法识别");
-    });
-    it("does not describe a project write as understood without the original arguments", () => {
-        const view = agentApprovalPresentation({ toolName: "production_edit", arguments: "broken", preview: { kind: "production", title: "创建章节", description: "等待确认", items: [] } });
-        expect(view.items).toHaveLength(0);
-    });
-
-    it("keeps CPU image recipes and their scope in the server approval", () => {
-        const view = agentApprovalPresentation({
-            call: { function: { name: "image_process", arguments: "{}" } },
-            preview: { kind: "image_operation", title: "图片切分", description: "确认本地图片处理，生成费用为0", items: [{ operation: "split", nodeId: "source", summary: "图片切分", details: ["2行×3列，6个PNG结果", "保留原图，不调用模型"] }] },
-        });
-        expect(view.source).toBe("server");
-        expect(view.items[0].operation).toBe("split");
-        expect(view.items[0].details).toContain("保留原图，不调用模型");
-        expect(view.description).toContain("费用为0");
-    });
     const args = JSON.stringify({
         snapshotHash: "private-hash",
         ops: [
@@ -127,9 +101,45 @@ describe("Agent approval presentation", () => {
         expect(view.items[0].nodeTitle).toBe("开场分镜");
     });
 
+    it("keeps world-engine preview items with operation details instead of the unrecognized fallback", () => {
+        // 世界引擎补丁（含 camera_move）的审批项若被丢掉，卡片会退成「审批参数无法识别」且看不到任何运镜摘要。
+        const view = agentApprovalPresentation({
+            call: { function: { name: "previs_apply_patch", arguments: "{}" } },
+            preview: {
+                kind: "previs_mutation",
+                title: "确认世界引擎修改",
+                description: "Agent 准备修改世界引擎场景《御剑》。批准后才会写入当前画布。",
+                items: [{ operation: "previs_apply_patch", nodeId: "scene-1", nodeTitle: "御剑", details: ["摄影机《主摄影机》0.0–6.0s follow 跟拍，主体《主角》（side=behind）"], summary: "修改世界引擎场景《御剑》" }],
+            },
+        });
+        expect(view.source).toBe("server");
+        expect(view.title).toBe("确认世界引擎修改");
+        expect(view.items).toHaveLength(1);
+        expect(view.items[0].operation).toBe("previs_apply_patch");
+        // nodeId 是场景 ID，不能变成「定位到画布节点」按钮。
+        expect(view.items[0].nodeId).toBeUndefined();
+        expect(view.items[0].details?.[0]).toContain("follow");
+    });
+
     it("states when an unknown approval cannot identify a target", () => {
         const view = agentApprovalPresentation({ toolName: "unknown_tool", arguments: {} });
         expect(view.items).toHaveLength(0);
         expect(view.description).toContain("无法识别");
+    });
+
+    it("preserves the server's drama shot target and changed fields", () => {
+        const longChange = `首帧提示词：${"原".repeat(2000)} → ${"新".repeat(1999)}终`;
+        const view = agentApprovalPresentation({
+            preview: {
+                kind: "drama_shot",
+                title: "确认修改分镜",
+                description: "批准后保存分镜，本段提示词和视频需要重新确认。",
+                items: [{ operation: "update_drama_shot", nodeId: "shot-1", nodeTitle: "第 1 集 · 镜头 1", nodeTypeLabel: "短剧分镜", fields: ["对白", "动作"], details: ["对白：把长台词改成短句", longChange], summary: "修改第 1 集镜头 1 的对白和动作" }],
+            },
+        });
+        expect(view.source).toBe("server");
+        expect(view.kind).toBe("drama_shot");
+        expect(view.items).toHaveLength(1);
+        expect(view.items[0]).toMatchObject({ operation: "update_drama_shot", nodeId: "shot-1", fields: ["对白", "动作"], details: ["对白：把长台词改成短句", longChange] });
     });
 });

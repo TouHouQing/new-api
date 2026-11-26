@@ -40,9 +40,15 @@ func (r *Repository) AssetResourceRecords(assetID string) ([]model.AssetVersion,
 	return r.AssetsResourceRecords([]string{assetID})
 }
 
-func (r *Repository) AssetsResourceRecords(assetIDs []string) ([]model.AssetVersion, []model.AssetRepresentation, error) {
+func (r *Repository) AssetVersionsForAssets(assetIDs []string) ([]model.AssetVersion, error) {
 	var versions []model.AssetVersion
-	if err := r.db.Where("asset_id IN ?", assetIDs).Find(&versions).Error; err != nil {
+	err := r.db.Where("asset_id IN ?", assetIDs).Find(&versions).Error
+	return versions, err
+}
+
+func (r *Repository) AssetsResourceRecords(assetIDs []string) ([]model.AssetVersion, []model.AssetRepresentation, error) {
+	versions, err := r.AssetVersionsForAssets(assetIDs)
+	if err != nil {
 		return nil, nil, err
 	}
 	if len(versions) == 0 {
@@ -133,7 +139,8 @@ func (r *Repository) ResourceReferenceSnapshot(userID string, excludingAssetID s
 
 func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, excludingAssetIDs []string, resourceIDs []string) (ResourceReferenceSnapshot, error) {
 	snapshot := ResourceReferenceSnapshot{Documents: []ResourceReferenceDocument{}, Direct: []ResourceDirectReference{}}
-	if len(resourceIDs) == 0 {
+	_, team := model.TeamIDFromContentKey(userID)
+	if len(resourceIDs) == 0 && (!team || len(excludingAssetIDs) == 0) {
 		return snapshot, nil
 	}
 	history, err := r.CanvasHistoryResourceReferences(resourceIDs)
@@ -141,11 +148,23 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, history...)
+	var links []model.CreationConversationResource
+	if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&links).Error; err != nil {
+		return snapshot, err
+	}
+	for _, link := range links {
+		snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "创作对话", ID: link.ConversationID, Title: "创作历史中的媒体", ResourceID: link.ResourceID})
+	}
 	dramaReferences, err := r.DramaResourceReferences(userID, resourceIDs)
 	if err != nil {
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, dramaReferences...)
+	logReferences, err := r.APICallLogResourceReferences(userID, resourceIDs)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Direct = append(snapshot.Direct, logReferences...)
 	var leases []model.CloudAgentResourceLease
 	if err := r.db.Where("user_id = ? AND resource_id IN ? AND expires_at > ?", userID, resourceIDs, time.Now()).Find(&leases).Error; err != nil {
 		return snapshot, err
@@ -203,66 +222,30 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	for _, canvas := range canvases {
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "画布", ID: canvas.ID, Title: canvas.Title, PrimaryJSON: canvas.PayloadJSON})
 	}
-	if r.db.Migrator().HasTable(&model.ProjectTimeline{}) {
-		var timelines []model.ProjectTimeline
-		if err := r.db.Where("user_id = ?", userID).Find(&timelines).Error; err != nil {
+	if team && len(excludingAssetIDs) != 0 {
+		var snapshots []model.CanvasSnapshot
+		if err := r.db.Select("id, title, payload_json").Where("user_id = ? AND payload_json LIKE ?", userID, `%"assetId"%`).Find(&snapshots).Error; err != nil {
 			return snapshot, err
 		}
-		for _, timeline := range timelines {
-			snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "项目剪辑", ID: timeline.ProjectID, PrimaryJSON: timeline.PayloadJSON})
+		for _, row := range snapshots {
+			snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "画布历史", ID: row.ID, Title: row.Title, PrimaryJSON: row.PayloadJSON})
 		}
-	}
-	if r.db.Migrator().HasTable(&model.ProjectCut{}) {
-		var cuts []model.ProjectCut
-		if err := r.db.Where("user_id = ?", userID).Find(&cuts).Error; err != nil {
+		var messages []ResourceReferenceDocument
+		err := r.db.Table("creation_conversation_messages AS m").Select("m.conversation_id AS id, c.title, m.payload_json AS primary_json").
+			Joins("JOIN creation_conversations AS c ON c.user_id = m.user_id AND c.id = m.conversation_id").
+			Where("m.user_id = ? AND c.deleted = ? AND m.deleted = ? AND m.payload_json LIKE ?", userID, false, false, `%"assetId"%`).Scan(&messages).Error
+		if err != nil {
 			return snapshot, err
 		}
-		for _, cut := range cuts {
-			snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "剪辑版本", ID: cut.ID, Title: cut.Title, PrimaryJSON: cut.PayloadJSON, SecondaryJSON: cut.MetadataJSON})
-		}
-	}
-	if r.db.Migrator().HasTable(&model.ProjectReview{}) {
-		var reviews []model.ProjectReview
-		if err := r.db.Select("id", "title", "resource_id").Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&reviews).Error; err != nil {
-			return snapshot, err
-		}
-		for _, review := range reviews {
-			snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "固定版本审片", ID: review.ID, Title: review.Title, ResourceID: review.ResourceID})
-		}
-	}
-	// Preserve auxiliary files and not-yet-converted production features too.
-	if r.db.Migrator().HasTable(&model.ProjectTranscript{}) {
-		var transcripts []model.ProjectTranscript
-		if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&transcripts).Error; err != nil {
-			return snapshot, err
-		}
-		for _, transcript := range transcripts {
-			snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "项目文字稿", ID: transcript.ID, ResourceID: transcript.ResourceID})
-		}
-	}
-	if r.db.Migrator().HasTable(&model.ProjectMediaAnalysis{}) {
-		var analyses []model.ProjectMediaAnalysis
-		if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&analyses).Error; err != nil {
-			return snapshot, err
-		}
-		for _, analysis := range analyses {
-			snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "项目素材分析", ID: analysis.ID, Title: analysis.Title, ResourceID: analysis.ResourceID})
-		}
-	}
-	// The receipt is deleted atomically when its domain project is deleted.
-	var imports []model.ProductionImport
-	if r.db.Migrator().HasTable(&model.ProductionImport{}) {
-		if err := r.db.Where("user_id = ?", userID).Find(&imports).Error; err != nil {
-			return snapshot, err
-		}
-		for _, receipt := range imports {
-			snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "工程迁移", ID: receipt.ID, Title: receipt.SourceProjectID, PrimaryJSON: receipt.ResourceRefsJSON})
+		for _, message := range messages {
+			message.Kind = "创作对话"
+			snapshot.Documents = append(snapshot.Documents, message)
 		}
 	}
 
 	var tasks []model.Task
 	taskQuery := r.db.Select("id", "prompt", "status", "input_json", "result_json").Where("user_id = ?", userID)
-	if len(resourceIDs) <= 100 {
+	if !team && len(resourceIDs) <= 100 {
 		var conditions []string
 		var args []interface{}
 		for _, rid := range resourceIDs {
@@ -548,6 +531,13 @@ func (r *Repository) DeleteAssetAndResources(userID string, assetID string, reso
 
 func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, resourceIDs []string, deletionJobs []model.ResourceDeletionJob, deleteReferencedResources bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		logReferences, err := New(tx).APICallLogResourceReferences(userID, resourceIDs)
+		if err != nil {
+			return err
+		}
+		if len(logReferences) > 0 {
+			return ErrAdminResourceStillReferenced
+		}
 		var ownedAssets []model.Asset
 		query := tx.Where("user_id = ? AND id IN ?", userID, assetIDs).Order("id")
 		if r.Dialect() != "sqlite" {
@@ -558,6 +548,15 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 		}
 		if len(assetIDs) == 0 || len(ownedAssets) != len(assetIDs) {
 			return gorm.ErrRecordNotFound
+		}
+		retained, err := New(tx).OfficialRecommendationResourceIDs()
+		if err != nil {
+			return err
+		}
+		for _, resourceID := range resourceIDs {
+			if _, exists := retained[resourceID]; exists {
+				return ErrOfficialResourceReferenced
+			}
 		}
 		if deleteReferencedResources {
 			// 彻底删除：移除被删资源的画布历史索引，让删除 worker 可以释放物理对象；

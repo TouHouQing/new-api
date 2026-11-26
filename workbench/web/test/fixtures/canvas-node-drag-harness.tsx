@@ -11,7 +11,7 @@ export function mountNodeDragHarness(host: HTMLElement, options: { locked?: bool
         const [nodes, setNodes] = useState<CanvasNodeData[]>([
             {
                 id: "drag-test",
-                type: CanvasNodeType.Html,
+                type: CanvasNodeType.Text,
                 title: "分镜表测试",
                 position: { x: 100, y: 100 },
                 width: 800,

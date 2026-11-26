@@ -3,7 +3,8 @@ import { App, Button, Form, Input } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw } from "lucide-react";
+import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -135,10 +136,56 @@ export default function TasksPage() {
     const tasksRef = useRef<GenerationTask[]>([]);
     const canvasById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
     const domainProjectNameById = useMemo(() => new Map(domainProjects.map((item) => [item.project.id, item.project.name])), [domainProjects]);
-    const projectOptions = useMemo(() => taskCanvasProjectOptions(tasks, history?.canvases || [], domainProjectNameById), [domainProjectNameById, history?.canvases, tasks]);
-    const modelOptions = useMemo(() => (history?.models || []).map((model) => ({ value: model, label: formatModelName(effectiveConfig, { type: "", model }) })), [effectiveConfig, history?.models]);
-    const visibleTasks = tasks;
-    const taskStats = history?.stats || { total: 0, today: 0, active: 0, succeeded: 0, failed: 0, recorded: 0 };
+    const projectOptions = useMemo(
+        () =>
+            projects.map((project) => {
+                const projectName = project.projectId ? domainProjectNameById.get(project.projectId) : "";
+                return { label: projectName ? `${project.title || t("library.tasks.shared.untitledCanvas")} · ${projectName}` : project.title || t("library.tasks.shared.untitledCanvas"), value: project.id };
+            }),
+        [domainProjectNameById, projects, t],
+    );
+    const modelOptions = useMemo(() => Array.from(new Set(tasks.map((task) => formatModelName(effectiveConfig, task)).filter(Boolean))).sort((left, right) => left.localeCompare(right, currentLocale())), [effectiveConfig, tasks]);
+    const filteredTasks = useMemo(
+        () =>
+            tasks
+                .filter((task) => {
+                    if (statusFilter === "all") return true;
+                    // 非终态一律视作进行中：后端可能出现枚举之外的中间态（如 Agent 控制面超时任务），
+                    // 按白名单匹配会让这些任务既不在任何 tab 里、总数也对不上。
+                    if (statusFilter === "active") return task.status !== "succeeded" && task.status !== "failed" && task.status !== "cancelled";
+                    if (statusFilter === "failed") return task.status === "failed" || task.status === "cancelled";
+                    if (statusFilter === "succeeded") return task.status === "succeeded";
+                    return false;
+                })
+                .filter((task) => {
+                    if (projectFilter !== "all" && task.projectId !== projectFilter) return false;
+                    if (kindFilter !== "all" && taskMediaKind(task) !== kindFilter) return false;
+                    if (modelFilter !== "all" && formatModelName(effectiveConfig, task) !== modelFilter) return false;
+                    const query = keyword.trim().toLowerCase();
+                    const context = getTaskCanvasContext(task, canvasById, domainProjectNameById);
+                    return !query || `${task.prompt} ${task.model || ""} ${formatTaskKind(task)} ${context.canvasName} ${context.projectName}`.toLowerCase().includes(query);
+                }),
+        [canvasById, domainProjectNameById, effectiveConfig, keyword, kindFilter, modelFilter, projectFilter, statusFilter, tasks],
+    );
+    const visibleTasks = useMemo(() => filteredTasks.slice((page - 1) * pageSize, page * pageSize), [filteredTasks, page, pageSize]);
+    const taskStats = useMemo(() => {
+        let today = 0;
+        let active = 0;
+        let succeeded = 0;
+        let failed = 0;
+        const now = new Date();
+        for (const task of tasks) {
+            if (task.createdAt) {
+                const created = new Date(task.createdAt);
+                if (!Number.isNaN(created.getTime()) && created.getFullYear() === now.getFullYear() && created.getMonth() === now.getMonth() && created.getDate() === now.getDate()) today += 1;
+            }
+            // 与筛选保持一致：非终态（含未知中间态）都计入「进行中」，保证各 tab 之和等于总数。
+            if (task.status === "succeeded") succeeded += 1;
+            else if (task.status === "failed" || task.status === "cancelled") failed += 1;
+            else active += 1;
+        }
+        return { total: tasks.length, today, active, succeeded, failed };
+    }, [tasks]);
     const groupingActive = viewMode === "list" && groupEnabled;
     const visibleTaskGroups = useMemo(() => (groupingActive ? groupTasksByCanvas(tasks, canvasById, domainProjectNameById) : []), [canvasById, domainProjectNameById, tasks, groupingActive]);
 
@@ -520,15 +567,14 @@ export default function TasksPage() {
                         </div>
                     </div>
                     <CollectionToolbar active={filtersActive} onReset={resetFilters}>
-                        <Input
+                        <ListSearchInput
                             id="task-search"
                             name="taskSearch"
-                            allowClear
                             className="app-list-search task-center-search"
-                            prefix={<Search className="size-4 text-foreground/40" />}
+                            aria-label={t("library.tasks.page.searchPlaceholder")}
                             value={keyword}
                             placeholder={t("library.tasks.page.searchPlaceholder")}
-                            onChange={(event) => setHistoryRoute({ keyword: event.target.value })}
+                            onValueChange={(value) => setHistoryRoute({ keyword: value, page: 1 })}
                         />
                         <Select
                             showSearch
@@ -559,7 +605,7 @@ export default function TasksPage() {
                             className="task-center-filter is-wide"
                             value={modelFilter}
                             onChange={(value) => setHistoryRoute({ modelFilter: value })}
-                            options={[{ label: t("library.tasks.page.allModels"), value: "all" }, ...modelOptions]}
+                            options={[{ label: t("library.tasks.page.allModels"), value: "all" }, ...modelOptions.map((model) => ({ label: model, value: model }))]}
                         />
                     </CollectionToolbar>
                 </div>

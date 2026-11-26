@@ -1,4 +1,5 @@
 import { fitImageNodeSize, fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
@@ -40,12 +41,12 @@ export async function createFileUploadPlaceholder(id: string, file: File, positi
     if (type === CanvasNodeType.Image) return createImageUploadPlaceholder(id, file, position, await readUploadImageSize(file));
     const size = type === CanvasNodeType.Video ? fitNodeSize(...(await readUploadVideoSize(file))) : NODE_DEFAULT_SIZE[type];
     return {
+        ...size,
         id,
         type,
-        title: file.name,
-        ...size,
+        title: type === CanvasNodeType.Audio ? audioUploadTitleFromFileName(file.name) : file.name,
         position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
-        metadata: { fileUpload: "uploading", bytes: file.size, mimeType: file.type },
+        metadata: { fileUpload: "uploading", originalFileName: file.name, bytes: file.size, mimeType: file.type },
     } satisfies CanvasNodeData;
 }
 
@@ -98,7 +99,7 @@ export function createImageUploadPlaceholder(id: string, file: Pick<File, "name"
         title: file.name,
         position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
         ...size,
-        metadata: { fileUpload: "uploading", naturalWidth: naturalSize.width, naturalHeight: naturalSize.height, bytes: file.size, mimeType: file.type },
+        metadata: { fileUpload: "uploading", originalFileName: file.name, naturalWidth: naturalSize.width, naturalHeight: naturalSize.height, bytes: file.size, mimeType: file.type },
     };
 }
 

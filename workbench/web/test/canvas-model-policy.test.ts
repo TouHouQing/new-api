@@ -64,7 +64,7 @@ function node(id: string, type: CanvasNodeType, generationMode?: "image" | "vide
 }
 
 describe("逻辑模型选择", () => {
-    test("generationSpec 的显式 false 和 0 覆盖陈旧镜像及全局默认", () => {
+    test("generationSpec 的显式 false 保留，越界 0 时长适配模型默认而非陈旧镜像", () => {
         const config = policyConfig();
         config.videoSeconds = "9";
         config.videoGenerateAudio = "true";
@@ -91,7 +91,7 @@ describe("逻辑模型选择", () => {
         const generation = buildGenerationConfig(config, videoNode, "video");
 
         expect(generation.model).toBe("relay::cinema-text");
-        expect(generation.videoSeconds).toBe("1");
+        expect(generation.videoSeconds).toBe("6");
         expect(generation.videoGenerateAudio).toBe("false");
         expect(generation.videoWatermark).toBe("false");
     });
@@ -415,7 +415,7 @@ describe("逻辑模型选择", () => {
         expect(groups[0]?.models).toHaveLength(3);
     });
 
-    test("根据参考图自动切换到图生视频细分模型", () => {
+    test("参考图不自动更换已选模型，不支持的素材仍报错", () => {
         const config = policyConfig();
         const resolved = resolveCompatibleModel(config, "relay::cinema-text", {
             capability: "video",
@@ -423,7 +423,8 @@ describe("逻辑模型选择", () => {
             videoOperation: "text_to_video",
             videoSeconds: "6",
         });
-        expect(resolved).toBe("relay::cinema-image");
+        expect(resolved).toBe("relay::cinema-text");
+        expect(modelCompatibilityError(config, resolved, { capability: "video", input: { textCount: 1, imageCount: 1, videoCount: 0, audioCount: 0, characterCount: 0 } })).toContain("参考图");
     });
 
     test("音频输入只匹配支持音频的细分模型", () => {
@@ -433,7 +434,7 @@ describe("逻辑模型选择", () => {
             input: { textCount: 1, imageCount: 0, videoCount: 0, audioCount: 1, characterCount: 0 },
             videoSeconds: "6",
         };
-        expect(resolveCompatibleModel(config, "relay::cinema-text", requirements)).toBe("relay::cinema-audio");
+        expect(resolveCompatibleModel(config, "relay::cinema-text", requirements)).toBe("relay::cinema-text");
         expect(modelCompatibilityError(config, "relay::cinema-image", requirements)).toContain("参考音频");
     });
 
@@ -456,7 +457,7 @@ describe("逻辑模型选择", () => {
         };
 
         expect(modelCompatibilityError(config, imageModel, requirements)).toBe("");
-        expect(resolveCompatibleModel(config, "relay::cinema-text", requirements)).toBe(imageModel);
+        expect(resolveCompatibleModel(config, "relay::cinema-text", requirements)).toBe("relay::cinema-text");
     });
 
     test("逻辑视频模型将 720 与 720p 视为同一分辨率", () => {

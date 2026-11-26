@@ -25,6 +25,9 @@ func runDeclarativeProtocolTask(ctx context.Context, input canvasGenerationInput
 	if !ok {
 		return nil, fmt.Errorf("接口类型 %s 未安装声明式适配器", input.Config.InterfaceType)
 	}
+	if input.Mode == "audio" && (input.Config.AudioMode == "unified_edit" || input.Config.AudioMode != "tts" && len(input.ReferenceAudios) > 0) && len(input.ReferenceAudios) == 0 {
+		return nil, errors.New("全能配音需要连接参考音频；请检查音频是否已连接，或切换为文本朗读")
+	}
 	return runProtocolAdapterTask(ctx, input, adapter)
 }
 
@@ -68,6 +71,10 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 	detached := protocolDetachedPolling(adapter, input.Mode)
 	var created protocol.CreateResult
 	if taskID == "" {
+		plan, err := prepareDramaReferencePlan(input, request, adapter.Metadata())
+		if err != nil {
+			return nil, err
+		}
 		// 幂等键只存在于宿主请求元数据中，声明式插件可以把它映射到 Header，
 		// 但不能把宿主控制字段泄漏到供应商 JSON body。恢复已有 taskID 时不会进入 create 分支。
 		key, _ := ctx.Value(providerSubmissionKeyContext{}).(string)
@@ -82,8 +89,7 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 		}
 		createContext := protocol.RequestContext{BaseURL: input.Config.BaseURL, Request: request}
 		var body []byte
-		var streamedResult *protocol.Result
-		var err error
+		var queriedReceipt bool
 		if providerReceiptOnlyRecovery(ctx) {
 			recoverer, ok := adapter.(protocol.CreateRecoveryAdapter)
 			if !ok {
@@ -97,10 +103,14 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 			if err != nil {
 				return nil, routeDispatchUncertainError{"原提交回执暂不可读，未重新生成：" + err.Error()}
 			}
+			queriedReceipt = true
 		} else {
 			spec, buildErr := adapter.BuildCreate(ctx, createContext)
 			if buildErr != nil {
 				return nil, buildErr
+			}
+			if err := plan.compile(request, &spec, input.VideoCapability); err != nil {
+				return nil, err
 			}
 			if err := validateMediaTransportRequest(spec, input); err != nil {
 				return nil, err
@@ -108,7 +118,7 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 			if input.Mode == "text" {
 				return finishDeclarativeTextCreate(withProviderRequestKind(ctx, "create"), input, adapter, request, spec, policy)
 			}
-			body, streamedResult, err = executeIdempotentProtocolCreate(withProviderRequestKind(ctx, "create"), input, spec, adapter.Metadata().IdempotentCreate)
+			created, err = submitProtocolMediaTask(ctx, input, adapter, request, spec)
 		}
 		if err != nil {
 			if recoverer, ok := adapter.(protocol.CreateRecoveryAdapter); ok && ctx.Err() == nil {
@@ -118,6 +128,7 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 				if recoveryErr == nil && recovery.Method == http.MethodGet {
 					if recoveredBody, readErr := executeProtocolRequest(withProviderRequestKind(ctx, "poll"), input.Config, recovery); readErr == nil {
 						body, err = recoveredBody, nil
+						queriedReceipt = true
 					}
 				}
 			}
@@ -125,29 +136,28 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 		if err != nil {
 			return nil, err
 		}
-		if streamedResult != nil {
-			created = protocol.CreateResult{Status: protocol.StatusSucceeded, Result: streamedResult}
-		} else {
+		if queriedReceipt {
 			if parser, ok := adapter.(protocol.RequestAwareCreateParser); ok {
 				created, err = parser.ParseCreateWithRequest(ctx, request, body)
 			} else {
 				created, err = adapter.ParseCreate(ctx, body)
 			}
-		}
-		if err != nil {
-			return nil, err
+			if err != nil {
+				return nil, err
+			}
 		}
 		taskID = created.TaskID
-		if taskID == "" {
-			extracted, extractErr := extractProviderTaskID(body)
-			if extractErr != nil {
-				return nil, extractErr
+		if taskID == "" && queriedReceipt {
+			taskID, err = extractProviderTaskID(body)
+			if err != nil {
+				return nil, err
 			}
-			taskID = extracted
 		}
-		ctx, err = checkpointProtocolTaskReceipt(ctx, taskID)
-		if err != nil {
-			return nil, fmt.Errorf("保存模型提交回执失败，未重复提交：%w", err)
+		if taskID != "" {
+			ctx, err = checkpointProtocolTaskReceipt(ctx, taskID)
+			if err != nil {
+				return nil, providerReceiptPersistenceError{TaskID: taskID, Cause: err}
+			}
 		}
 		if created.Status == protocol.StatusFailed || created.Status == protocol.StatusCancelled {
 			return nil, protocolTaskFailure(ctx, created.Status, created.Message, taskID)
@@ -181,20 +191,9 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 
 	var lateResult protocolLateResultWait
 	return runVideoPollLoop(ctx, taskID, policy, func(ctx context.Context) (videoPollOutcome, error) {
-		spec, err := adapter.BuildPoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID})
+		state, err := pollProtocolTask(ctx, input.Config, adapter, request, taskID)
 		if err != nil {
 			return videoPollOutcome{}, err
-		}
-		body, err := executeProtocolRequest(withProviderRequestKind(ctx, "poll"), input.Config, spec)
-		if err != nil {
-			return videoPollOutcome{}, err
-		}
-		state, err := adapter.ParsePoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}, body)
-		if err != nil {
-			return videoPollOutcome{}, err
-		}
-		if state.TaskID != "" {
-			taskID = state.TaskID
 		}
 		switch state.Status {
 		case protocol.StatusSucceeded:
@@ -245,16 +244,7 @@ func queryProtocolAdapterVideoTask(ctx context.Context, input canvasGenerationIn
 		adapter = workbenchVideoAdapter{adapter}
 	}
 	request := protocolRequestFromInput(input)
-	pollContext := protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}
-	spec, err := adapter.BuildPoll(ctx, pollContext)
-	if err != nil {
-		return nil, "", err
-	}
-	body, err := executeProtocolRequest(withProviderRequestKind(ctx, "poll"), input.Config, spec)
-	if err != nil {
-		return nil, "", err
-	}
-	state, err := adapter.ParsePoll(ctx, pollContext, body)
+	state, err := pollProtocolTask(ctx, input.Config, adapter, request, taskID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -270,6 +260,27 @@ func queryProtocolAdapterVideoTask(ctx context.Context, input canvasGenerationIn
 	default:
 		return nil, providerStatus, fmt.Errorf("声明式协议任务 %s 返回未知状态：%s", taskID, providerStatus)
 	}
+}
+
+func pollProtocolTask(ctx context.Context, config providerConfig, adapter protocol.Adapter, request protocol.GenerationRequest, taskID string) (protocol.PollResult, error) {
+	poll := protocol.PollContext{BaseURL: config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}
+	spec, err := adapter.BuildPoll(ctx, poll)
+	if err != nil {
+		return protocol.PollResult{}, err
+	}
+	receipt := protocolHTTPReceipt{parse: func(body []byte) (protocol.CreateResult, error) {
+		state, err := adapter.ParsePoll(ctx, poll, body)
+		if err == nil && state.TaskID != "" && state.TaskID != taskID {
+			return protocol.CreateResult{}, errors.New("上游回查返回了不匹配的任务 ID，请核对原任务")
+		}
+		return protocol.CreateResult(state), err
+	}}
+	body, err := executeProtocolRequest(withProtocolHTTPReceipt(withProviderRequestKind(ctx, "poll"), &receipt), config, spec)
+	if err != nil {
+		return protocol.PollResult{}, err
+	}
+	state, err := receipt.decode(body)
+	return protocol.PollResult(state), err
 }
 
 func validateGenerationInterface(mode string, interfaceType string) error {

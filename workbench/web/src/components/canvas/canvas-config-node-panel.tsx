@@ -50,6 +50,7 @@ import { workflowProviderPluginEnabled } from "@/lib/plugins/builtin/workflows";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import type { CanvasGenerationMode, CanvasNodeData, CanvasNodeMetadata, CanvasVideoEditOperation, CanvasWorkspaceMode } from "@/types/canvas";
 import { Select } from "@/components/ui/base/select";
+import { mediaSettingIssues, resolvedMediaConfig } from "@/lib/media-settings";
 
 type CanvasConfigNodePanelProps = {
     node: CanvasNodeData;
@@ -192,6 +193,11 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const workflowParameterError = firstWorkflowParameterError(dynamicWorkflowFields, node.metadata?.workflowParameters || {});
     const capabilityError =
         workflowParameterError ||
+        (workflowProvider === "model"
+            ? mediaSettingIssues(config, mode)
+                  .map((item) => item.message)
+                  .join("；")
+            : "") ||
         (workflowProvider === "runninghub"
             ? !workflowProviderPluginEnabled(runtimeStatuses, "runninghub")
                 ? "RunningHub 工作流插件未启用"
@@ -297,43 +303,34 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                 </div>
             ) : null}
 
-            {workflowProvider === "model" && mode === "audio" ? (
-                <div className="flex min-w-0 flex-col gap-2" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                    <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="audio" requirements={requirements} fullWidth showConfiguredModelName showSelectedPrice={false} />
-                    <CanvasAudioSettingsPopover config={config} onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
-                </div>
-            ) : null}
-
-            {simpleMode && mode !== "audio" ? (
-                <div className="rounded-lg px-3 py-2.5 text-[var(--fs-label)]" style={{ background: theme.node.fill, color: theme.node.muted }}>
+            {simpleMode ? (
+                <div className="rounded-lg px-3 py-2 text-[var(--fs-label)]" style={{ background: theme.node.fill, color: theme.node.muted }}>
                     将使用当前默认模型与生成参数
                 </div>
             ) : (
                 <div className="flex min-w-0 flex-col gap-3">
-                    {workflowProvider === "runninghub" || workflowProviderPluginEnabled(runtimeStatuses, "runninghub") ? (
-                        <div className="flex items-center gap-3" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                            <span className="shrink-0 text-[var(--fs-tiny)] font-medium" style={{ color: theme.node.muted }}>
-                                生成来源
-                            </span>
-                            <Segmented
-                                block
-                                size="small"
-                                className="canvas-config-provider min-w-0 flex-1"
-                                value={workflowProvider}
-                                options={[{ label: "模型", value: "model" }, ...(workflowProviderPluginEnabled(runtimeStatuses, "runninghub") ? [{ label: "RunningHub", value: "runninghub" }] : [])]}
-                                onChange={(value) => {
-                                    const nextProvider = value as "model" | "runninghub";
-                                    if (nextProvider === "model") {
-                                        onConfigChange(node.id, { workflowProvider: "model", workflowTitle: undefined, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} });
-                                        return;
-                                    }
-                                    if (nextProvider === "runninghub") {
-                                        onConfigChange(node.id, { workflowProvider: "runninghub", workflowTitle: "RunningHub 工作流", workflowParameters: {} });
-                                    }
-                                }}
-                            />
-                        </div>
-                    ) : null}
+                    <div className="flex items-center gap-3" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                        <span className="shrink-0 text-[var(--fs-tiny)] font-medium" style={{ color: theme.node.muted }}>
+                            生成来源
+                        </span>
+                        <Segmented
+                            block
+                            size="small"
+                            className="canvas-config-provider min-w-0 flex-1"
+                            value={workflowProvider}
+                            options={[{ label: "模型", value: "model" }, ...(workflowProviderPluginEnabled(runtimeStatuses, "runninghub") ? [{ label: "RunningHub", value: "runninghub" }] : [])]}
+                            onChange={(value) => {
+                                const nextProvider = value as "model" | "runninghub";
+                                if (nextProvider === "model") {
+                                    onConfigChange(node.id, { workflowProvider: "model", workflowTitle: undefined, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} });
+                                    return;
+                                }
+                                if (nextProvider === "runninghub") {
+                                    onConfigChange(node.id, { workflowProvider: "runninghub", workflowTitle: "RunningHub 工作流", workflowParameters: {} });
+                                }
+                            }}
+                        />
+                    </div>
                     <div data-canvas-no-zoom className="grid min-w-0 cursor-default items-center gap-3" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                         {workflowProvider === "runninghub" ? (
                             <Select<string, WorkflowSelectOption>
@@ -731,12 +728,12 @@ function buildModelNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode
         },
     );
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(globalConfig, model).video! : undefined;
-    return {
+    const result: AiConfig = {
         ...globalConfig,
         taskWorkflowProvider: "model",
         model,
-        quality: generationDefaults.quality || globalConfig.quality || defaultConfig.quality,
-        imageResolution: generationDefaults.imageResolution || globalConfig.imageResolution || defaultConfig.imageResolution,
+        quality: generationDefaults.quality ?? globalConfig.quality ?? defaultConfig.quality,
+        imageResolution: generationDefaults.imageResolution ?? globalConfig.imageResolution ?? defaultConfig.imageResolution,
         imageParameters: generationDefaults.imageParameters ?? globalConfig.imageParameters ?? "{}",
         size: generationDefaults.size ?? globalConfig.size ?? defaultConfig.size,
         transparentBackground: generationDefaults.transparentBackground || "false",
@@ -762,6 +759,7 @@ function buildModelNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode
         audioEmotionCalm: node.metadata?.audioEmotionCalm || globalConfig.audioEmotionCalm || defaultConfig.audioEmotionCalm,
         count: generationDefaults.count || String(node.metadata?.count || (mode === "image" ? globalConfig.canvasImageCount || globalConfig.count : globalConfig.count) || defaultConfig.count),
     };
+    return resolvedMediaConfig(result, mode);
 }
 
 function videoConfigPatch(key: keyof AiConfig, value: string) {

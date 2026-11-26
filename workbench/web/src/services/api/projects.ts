@@ -398,7 +398,6 @@ export function listProjectCanvases(projectId: string, page = 1, pageSize = 40) 
 export function listProjectAssetsPage(projectId: string, options: { page?: number; pageSize?: number; category?: string; mediaType?: string; status?: string; folderId?: string; query?: string } = {}, signal?: AbortSignal) {
     return http
         .get<ProjectAssetPage>(`/projects/${encodeURIComponent(projectId)}/assets`, {
-            ...(signal ? { signal } : {}),
             params: {
                 page: options.page || 1,
                 pageSize: options.pageSize || 40,
@@ -408,6 +407,7 @@ export function listProjectAssetsPage(projectId: string, options: { page?: numbe
                 folderId: options.folderId,
                 q: options.query || undefined,
             },
+            signal,
         })
         .then((page) => ({ ...page, assets: page.assets.map(normalizeProjectAsset) }));
 }
@@ -504,10 +504,7 @@ export function createProject(input: ProjectCreationInput) {
 
 export function updateProject(
     projectId: string,
-    input: Partial<Pick<Project, "name" | "type" | "aspectRatio" | "sourceType" | "description" | "coverResourceId" | "stylePresetId" | "styleProfileJson" | "defaultImageModel" | "defaultVideoModel" | "status">> & {
-        expectedRevision?: number;
-        creativeBrief?: ProjectCreativeBrief;
-    },
+    input: Partial<Pick<Project, "name" | "type" | "aspectRatio" | "sourceType" | "description" | "coverResourceId" | "stylePresetId" | "styleProfileJson" | "defaultImageModel" | "defaultVideoModel" | "status">> & { expectedRevision?: number },
 ) {
     return http.patch<{ project: Project }>(`/projects/${encodeURIComponent(projectId)}`, input);
 }
@@ -623,8 +620,8 @@ export function updateCharacter(assetId: string, input: { name: string; definiti
     return http.patch<ProjectCharacterDetail>(`/characters/${encodeURIComponent(assetId)}`, input);
 }
 
-export function replaceCharacterRepresentations(assetId: string, representations: Array<{ role: string; resourceId: string; metadata?: Record<string, unknown> }>) {
-    return http.put<ProjectCharacterDetail>(`/characters/${encodeURIComponent(assetId)}/representations`, { representations });
+export function replaceCharacterRepresentations(assetId: string, representations: Array<{ role: string; resourceId: string; metadata?: Record<string, unknown> }>, definition?: Record<string, unknown>) {
+    return http.put<ProjectCharacterDetail>(`/characters/${encodeURIComponent(assetId)}/representations`, { representations, ...(definition ? { definition } : {}) });
 }
 
 export function bindCharacterVoice(assetId: string, input: { sampleResourceId?: string; voiceName?: string; instructions?: string }) {

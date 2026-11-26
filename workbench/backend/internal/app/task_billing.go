@@ -170,9 +170,9 @@ func (c *taskBillingCoordinator) BillingFailureRequiresReview(orderID string, ta
 	if orderErr != nil || order == nil || order.Status == model.BillingStatusUncertain {
 		return true
 	}
-	if model.IsNewAPIBillingOrder(*order) && order.Status == model.BillingStatusPendingReceipt {
-		ambiguous, ambiguityErr := c.repo.TaskHasAmbiguousSubmission(taskID)
-		if ambiguityErr != nil || ambiguous {
+	if order.BillingMode == "image_usage" {
+		var upstream providerHTTPError
+		if errors.As(err, &upstream) {
 			return true
 		}
 	}

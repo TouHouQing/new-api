@@ -8,6 +8,7 @@ import { canonicalGenerationMetadata } from "@/lib/canvas/generation-contract";
 import { getGenerationCount, resolveCanvasGenerationModel } from "@/lib/canvas/canvas-project-generation";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
+import { resolvedMediaConfig } from "@/lib/media-settings";
 import type { CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import type { CanvasNodeGenerationMode } from "./canvas-node-prompt-panel";
 
@@ -64,7 +65,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
             videoWatermark: globalConfig.videoWatermark || defaultConfig.videoWatermark,
         },
     );
-    return {
+    const result: AiConfig = {
         ...globalConfig,
         model,
         quality: defaults.quality ?? globalConfig.quality ?? defaultConfig.quality,
@@ -76,6 +77,8 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
         vquality: defaults.vquality ?? normalizeVideoResolution(globalConfig.vquality || defaultConfig.vquality),
         videoGenerateAudio: defaults.videoGenerateAudio ?? globalConfig.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
         videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
+        audioMode: node.metadata?.audioMode || "auto",
+        videoArkPrivateAssetUpload: node.metadata?.arkPrivateAssetUpload ?? globalConfig.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioMusicMode: node.metadata?.audioMusicMode ?? globalConfig.audioMusicMode ?? "instrumental",
         audioLyrics: node.metadata?.audioLyrics ?? globalConfig.audioLyrics ?? "",
@@ -101,6 +104,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
                 ? String(getGenerationCount(String(node.metadata?.count ?? globalConfig.canvasImageCount ?? globalConfig.count ?? defaultConfig.count)))
                 : (defaults.count ?? String(node.metadata?.count || globalConfig.count || defaultConfig.count)),
     };
+    return resolvedMediaConfig(result, mode);
 }
 
 export function promptPlaceholder(mode: CanvasNodeGenerationMode, hasImageContent: boolean, hasTextContent: boolean) {
@@ -119,6 +123,7 @@ export function videoConfigPatch(key: keyof AiConfig, value: string) {
 }
 
 export function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
+    if (key === "audioMode") return { audioMode: value };
     if (key === "audioVoice") return { audioVoice: value };
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };

@@ -25,7 +25,7 @@ export type CanvasAppearance = Omit<CanvasAppearanceSelection, "mode"> & {
 };
 
 export const CANVAS_APPEARANCE_PRESETS: ReadonlyArray<{ id: CanvasAppearancePresetId; label: string; values: CanvasCustomAppearance }> = [
-    { id: "light", label: "经典浅色", values: { baseTheme: "light", backgroundColor: "#F0F0F0", backgroundBrightness: 0, gridColor: "#000000", gridOpacity: 23 } },
+    { id: "light", label: "经典浅色", values: { baseTheme: "light", backgroundColor: canvasThemes.light.canvas.background, backgroundBrightness: 0, gridColor: "#000000", gridOpacity: 23 } },
     { id: "pink", label: "粉色", values: { baseTheme: "light", backgroundColor: "#F3DCE5", backgroundBrightness: 0, gridColor: "#000000", gridOpacity: 23 } },
     { id: "sand", label: "米色", values: { baseTheme: "light", backgroundColor: "#EEE5D8", backgroundBrightness: 0, gridColor: "#000000", gridOpacity: 23 } },
     { id: "mint", label: "浅绿", values: { baseTheme: "light", backgroundColor: "#DFE9E6", backgroundBrightness: 0, gridColor: "#000000", gridOpacity: 23 } },

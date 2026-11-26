@@ -6,11 +6,11 @@ import { EmptyState } from "@/components/ui/product/empty-state";
 import type { DataNode } from "antd/es/tree";
 import { useNavigate } from "react-router";
 
-import "@/lib/plugins/builtin";
 import { createEagleAssetSource, EAGLE_DEFAULT_BASE_URL, eagleAssetPlugin } from "@/lib/plugins/builtin/eagle";
 import type { ExternalAssetFolder, ExternalAssetItem } from "@/lib/plugins/plugin-types";
 import type { Asset } from "@/stores/use-asset-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { useUserStore } from "@/stores/use-user-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { CollectionGrid, ListToolbar, PageHeader, PaginationBar, WorkspacePage } from "@/components/layout/workspace-page";
 import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
@@ -24,11 +24,17 @@ export default function EagleLibraryPage() {
     const hydrated = usePluginStore((state) => state.hydrated);
     const ensurePlugin = usePluginStore((state) => state.ensurePlugin);
     const installation = installations.find((item) => item.manifest.id === eagleAssetPlugin.manifest.id);
-    const enabled = Boolean(installation?.enabled);
+    const enabled = usePluginStore(
+        (state) =>
+            state.pluginStates[eagleAssetPlugin.manifest.id]?.effectiveEnabled ??
+            (eagleAssetPlugin.manifest.id in state.runtimeStatuses ? state.runtimeStatuses[eagleAssetPlugin.manifest.id] === "enabled" : Boolean(state.installations.find((item) => item.manifest.id === eagleAssetPlugin.manifest.id)?.enabled)),
+    );
     const savedBaseUrl = installation?.config.baseUrl;
     const baseUrl = typeof savedBaseUrl === "string" && savedBaseUrl.trim() ? savedBaseUrl.trim() : EAGLE_DEFAULT_BASE_URL;
-    const provider = useMemo(() => createEagleAssetSource(baseUrl), [baseUrl]);
+    const userId = useUserStore((state) => state.user?.id);
+    const provider = useMemo(() => createEagleAssetSource(baseUrl), [baseUrl, userId]);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const loadController = useRef<AbortController | null>(null);
     const [folders, setFolders] = useState<ExternalAssetFolder[]>([]);
     const [items, setItems] = useState<ExternalAssetItem[]>([]);
     const [selectedFolder, setSelectedFolder] = useState("");
@@ -55,26 +61,37 @@ export default function EagleLibraryPage() {
     }, [ensurePlugin]);
 
     const load = async (folderId = selectedFolder, search = keyword) => {
+        if (!enabled) return;
+        loadController.current?.abort();
+        const controller = new AbortController();
+        loadController.current = controller;
         setLoading(true);
         setError("");
         try {
-            const [nextFolders, nextItems] = await Promise.all([provider.listFolders?.(), provider.list?.({ folderId: folderId || undefined, keyword: search.trim() || undefined, limit: 100, offset: 0 })]);
+            const [nextFolders, nextItems] = await Promise.all([provider.listFolders?.(controller.signal), provider.list?.({ folderId: folderId || undefined, keyword: search.trim() || undefined, limit: 100, offset: 0, signal: controller.signal })]);
+            if (controller.signal.aborted) return;
             setFolders(nextFolders || []);
             setItems(nextItems || []);
             setPage(1);
         } catch (reason) {
+            if (controller.signal.aborted) return;
             setError(reason instanceof Error ? reason.message : "连接 Eagle 失败，请确认 Eagle 已启动");
             setItems([]);
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) setLoading(false);
         }
     };
 
     useEffect(() => {
+        setFolders([]);
+        setItems([]);
+        setPreviewItem(null);
+        setLoading(false);
         if (!enabled) return;
         setSelectedFolder("");
         setKeyword("");
         void load("", "");
+        return () => loadController.current?.abort();
         // provider 随本机 API 地址变化；页面进入或配置变化时重新读取 Eagle。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [enabled, provider]);

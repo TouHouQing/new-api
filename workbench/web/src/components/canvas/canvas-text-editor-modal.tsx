@@ -8,26 +8,31 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, Code2, Eraser, Highlighter, Italic, Link2, List, ListOrdered, Minus, MoreHorizontal, Quote, Redo2, Strikethrough, Underline, Undo2, X } from "lucide-react";
 
+import { SegmentedControl } from "@/components/ui/base/segmented-control";
+import { isMarkdownText } from "@/lib/canvas/canvas-text-format";
+import { MarkdownTextPreview } from "./canvas-markdown-text-preview";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { createCanvasRichTextExtensions, isSafeCanvasRichTextLink } from "@/lib/canvas/canvas-rich-text";
 import { canvasRichTextChangeMap, mergeCanvasRichText, mergeCanvasText } from "@/lib/canvas/canvas-text-merge";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { type CanvasNodeData } from "@/types/canvas";
 import { useCanvasTextLease } from "./use-canvas-text-lease";
 
 type CanvasTextEditorModalProps = {
     node: CanvasNodeData | null;
     open: boolean;
     onClose: () => void;
+    onFormatChange?: (nodeId: string, format: "plain" | "markdown") => void;
     onChange: (nodeId: string, title: string, content: string, richText: Record<string, unknown>) => Promise<void> | void;
 };
 
-export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasTextEditorModalProps) {
+export function CanvasTextEditorModal({ node, open, onClose, onChange, onFormatChange }: CanvasTextEditorModalProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [title, setTitle] = useState("");
     const [markdownContent, setMarkdownContent] = useState("");
     const markdownEditorRef = useRef<TextAreaRef | null>(null);
-    const isMarkdown = node?.type === CanvasNodeType.Markdown;
+    const isMarkdown = isMarkdownText(node);
+    const [markdownPreview, setMarkdownPreview] = useState(false);
     const textLease = useCanvasTextLease(node?.id || "");
     const compositionRef = useRef<{ nodeId: string; content: string; richText: Record<string, unknown> } | null>(null);
     const draftRef = useRef({ node, title, markdownContent, onChange, textLease });
@@ -88,26 +93,26 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
 
     useEffect(() => {
         if (!open || !node) return;
-        setTitle(node.title || (node.type === CanvasNodeType.Markdown ? "Markdown" : "文本"));
+        setTitle(node.title || "文本");
         setMarkdownContent(node.metadata?.content || "");
-        if (node.type === CanvasNodeType.Markdown) {
+        if (isMarkdown) {
             window.setTimeout(() => markdownEditorRef.current?.focus(), 0);
             return;
         }
         if (!editor) return;
         editor.commands.setContent((node.metadata?.richText as JSONContent | undefined) || plainTextDocument(node.metadata?.content || ""), { emitUpdate: false });
         window.setTimeout(() => editor.commands.focus("start"), 0);
-    }, [editor, node?.id, node?.type, open]);
+    }, [editor, node?.id, isMarkdown, open]);
 
     useEffect(() => {
         if (!open || !node || editor?.view.composing || compositionRef.current) return;
         setTitle(node.title || "");
         setMarkdownContent(node.metadata?.content || "");
-        if (editor && node.type !== CanvasNodeType.Markdown) {
+        if (editor && !isMarkdown) {
             const content = (node.metadata?.richText as JSONContent | undefined) || plainTextDocument(node.metadata?.content || "");
             if (JSON.stringify(editor.getJSON()) !== JSON.stringify(content)) applyEditorContent(editor, content);
         }
-    }, [editor, node, open, textLease.pending]);
+    }, [editor, node, open, textLease.pending, isMarkdown]);
 
     const characterCount = isMarkdown ? markdownContent.length : editor?.storage.characterCount?.characters?.() || 0;
     const wordCount = useMemo(() => countWords(isMarkdown ? markdownContent : editor?.getText() || ""), [characterCount, editor, isMarkdown, markdownContent]);
@@ -152,6 +157,20 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                     <span className="hidden shrink-0 text-[var(--fs-label)] sm:inline" style={{ color: theme.node.muted }}>
                         {characterCount.toLocaleString("zh-CN")} 字 · {wordCount.toLocaleString("zh-CN")} 词
                     </span>
+                    {onFormatChange && node ? (
+                        <SegmentedControl<"plain" | "markdown">
+                            size="sm"
+                            value={isMarkdown ? "markdown" : "plain"}
+                            disabled={readOnly}
+                            options={[
+                                { value: "plain", label: "文本" },
+                                { value: "markdown", label: "Markdown" },
+                            ]}
+                            onChange={(format) => {
+                                if (textLease.input()) onFormatChange(node.id, format);
+                            }}
+                        />
+                    ) : null}
                     <span className="ml-auto hidden text-[var(--fs-label)] sm:inline" style={{ color: theme.node.muted }}>
                         画布内容
                     </span>
@@ -162,7 +181,15 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
 
                 {isMarkdown ? (
                     <div className="flex h-10 shrink-0 items-center border-b px-4 text-xs font-medium" style={{ borderColor: theme.node.stroke, color: theme.node.muted }}>
-                        Markdown 源码
+                        <SegmentedControl<"edit" | "preview">
+                            size="sm"
+                            value={markdownPreview ? "preview" : "edit"}
+                            options={[
+                                { value: "edit", label: "编辑" },
+                                { value: "preview", label: "预览" },
+                            ]}
+                            onChange={(value) => setMarkdownPreview(value === "preview")}
+                        />
                     </div>
                 ) : (
                     <div inert={readOnly || undefined} className={readOnly ? "shrink-0 opacity-50" : "shrink-0"}>
@@ -172,7 +199,9 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
 
                 <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto" style={{ background: theme.canvas.background }}>
                     <div className="mx-auto min-h-full w-full max-w-[920px] [&_.ProseMirror]:min-h-[calc(min(88dvh,840px)-126px)] [&_.ProseMirror_a]:text-blue-600 [&_.ProseMirror_a]:underline [&_.ProseMirror_blockquote]:my-4 [&_.ProseMirror_blockquote]:rounded-md [&_.ProseMirror_blockquote]:bg-foreground/5 [&_.ProseMirror_blockquote]:px-4 [&_.ProseMirror_blockquote]:py-2 [&_.ProseMirror_blockquote]:opacity-70 [&_.ProseMirror_code]:rounded [&_.ProseMirror_code]:bg-black/6 [&_.ProseMirror_code]:px-1 [&_.ProseMirror_code]:py-0.5 dark:[&_.ProseMirror_code]:bg-white/8 [&_.ProseMirror_h1]:mb-4 [&_.ProseMirror_h1]:mt-6 [&_.ProseMirror_h1]:text-3xl [&_.ProseMirror_h1]:font-semibold [&_.ProseMirror_h2]:mb-3 [&_.ProseMirror_h2]:mt-5 [&_.ProseMirror_h2]:text-2xl [&_.ProseMirror_h2]:font-semibold [&_.ProseMirror_h3]:mb-2 [&_.ProseMirror_h3]:mt-4 [&_.ProseMirror_h3]:text-xl [&_.ProseMirror_h3]:font-semibold [&_.ProseMirror_hr]:my-6 [&_.ProseMirror_li]:my-1 [&_.ProseMirror_ol]:my-3 [&_.ProseMirror_ol]:list-decimal [&_.ProseMirror_ol]:pl-6 [&_.ProseMirror_p]:my-2 [&_.ProseMirror_pre]:my-4 [&_.ProseMirror_pre]:overflow-x-auto [&_.ProseMirror_pre]:rounded-md [&_.ProseMirror_pre]:bg-black/90 [&_.ProseMirror_pre]:p-4 [&_.ProseMirror_pre]:text-white [&_.ProseMirror_ul]:my-3 [&_.ProseMirror_ul]:list-disc [&_.ProseMirror_ul]:pl-6 [&_.is-editor-empty:first-child]:before:pointer-events-none [&_.is-editor-empty:first-child]:before:float-left [&_.is-editor-empty:first-child]:before:h-0 [&_.is-editor-empty:first-child]:before:text-foreground/35 [&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]">
-                        {isMarkdown ? (
+                        {isMarkdown && markdownPreview && node ? (
+                            <MarkdownTextPreview node={{ ...node, metadata: { ...node.metadata, content: markdownContent } }} theme={theme} />
+                        ) : isMarkdown ? (
                             <Input.TextArea
                                 ref={markdownEditorRef}
                                 value={markdownContent}
@@ -182,7 +211,7 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                                     setMarkdownContent(event.target.value);
                                     draftRef.current.markdownContent = event.target.value;
                                     if (compositionRef.current) return;
-                                    publish(event.target.value, (node?.metadata?.richText as Record<string, unknown>) || {});
+                                    publish(event.target.value, {});
                                 }}
                                 onCompositionStart={(event) => {
                                     if (node) compositionRef.current = { nodeId: node.id, content: event.currentTarget.value, richText: {} };

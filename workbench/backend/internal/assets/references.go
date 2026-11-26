@@ -168,7 +168,7 @@ func isCanvasCollectionPath(path string) bool {
 
 func isBareResourceIDField(field string) bool {
 	switch field {
-	case "resourceId", "resourceIds", "sampleResourceId", "referenceResourceId", "referenceResourceIds", "sourceResourceId", "candidateResourceId", "generatedResourceId":
+	case "resourceId", "resourceIds", "sourceResourceId", "generatedResourceId", "sampleResourceId", "referenceResourceId", "referenceResourceIds":
 		return true
 	default:
 		return false
